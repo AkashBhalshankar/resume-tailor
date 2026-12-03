@@ -27,7 +27,12 @@ except ImportError:
 
 router = APIRouter(prefix="/api/jobs", tags=["Jobs"])
 
-BASE_DIR = Path(r"D:\AIEngineer\ai_job_research_agent_full_project")
+# Repo root by default (works on Windows and Linux hosts); SCOUT_DATA_DIR overrides, e.g. a mounted disk.
+BASE_DIR = Path(os.getenv("SCOUT_DATA_DIR") or Path(__file__).resolve().parents[3])
+try:
+    BASE_DIR.mkdir(parents=True, exist_ok=True)
+except OSError as exc:
+    print(f"[AIDLC SCOUT: DATA DIR UNAVAILABLE] {exc}")
 TARGET_FILE = str(BASE_DIR / "curated_jobs_strict_2yo.json")
 REMOVED_FILE = str(BASE_DIR / "removed_jobs.json")
 COMPANIES_FILE = BASE_DIR / "scout_companies.json"
