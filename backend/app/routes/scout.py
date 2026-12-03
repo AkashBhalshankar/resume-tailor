@@ -153,7 +153,7 @@ MAX_SEARCH_QUERIES = int(os.getenv("MAX_SEARCH_QUERIES", str(len(SEARCH_QUERIES)
 MAX_RESULTS_PER_QUERY = int(os.getenv("MAX_RESULTS_PER_QUERY", "30"))
 SEARCH_DELAY = float(os.getenv("SEARCH_DELAY", "1.0"))
 SCOUT_MAX_SECONDS = int(os.getenv("SCOUT_MAX_SECONDS", "240"))
-SEARCH_BUDGET_SECONDS = int(os.getenv("SEARCH_BUDGET_SECONDS", "30"))
+SEARCH_BUDGET_SECONDS = int(os.getenv("SEARCH_BUDGET_SECONDS", "12"))
 VERIFY_WORKERS =int(os.getenv("VERIFY_WORKERS", "8"))
 _SCOUT_STARTED = 0.0
 
@@ -846,7 +846,8 @@ def run_full_deep_scout():
     try:
         with httpx.Client(headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}, follow_redirects=True,
                           limits=httpx.Limits(max_connections=VERIFY_WORKERS * 2)) as client:
-            urls = search_all_sources(client)
+            search_pool = ThreadPoolExecutor(max_workers=1)
+            search_future = search_pool.submit(search_all_sources, client)  # runs while boards are polled
             removed = _load_removed()
 
             saved_jobs = []
@@ -860,6 +861,30 @@ def run_full_deep_scout():
             saved_jobs = [j for j in saved_jobs if not is_removed(j, removed) and is_recent_posting(j.get("published_at") or "")]
             known_keys = {job_key(j["url"]) for j in saved_jobs if j.get("url")}
 
+            companies = boards.load_companies(COMPANIES_FILE)
+            boards.KNOWN_URLS = {canonicalize_url(j["url"]) for j in saved_jobs if j.get("url")}
+            SCOUT_STATE.update(message=f"Polling {sum(len(v) for v in companies.values())} company boards.")
+            board_jobs = []
+            for raw in boards.poll_boards(companies, client):
+                url = canonicalize_url(raw["url"])
+                key = job_key(url)
+                if url in removed or key in removed or key in known_keys or not is_valid_deep_job_link(url):
+                    continue
+                job = build_job(raw["title"], raw["text"], url, raw["ats"], raw["company"].replace("-", " ").title(), raw["published_at"])
+                if job and not is_removed(job, removed):
+                    known_keys.add(key)
+                    board_jobs.append(job)
+            try:
+                urls = search_future.result(timeout=max(1.0, SEARCH_BUDGET_SECONDS + 10 - (time.monotonic() - _SCOUT_STARTED)))
+            except Exception as exc:
+                print(f"[AIDLC SEARCH: SKIPPED] {exc}")
+                urls = []
+            search_pool.shutdown(wait=False)
+            for url in urls:  # snowball: companies seen in search get polled next time
+                hit = boards.slug_from_url(url)
+                if hit and hit[1] not in companies.setdefault(hit[0], []):
+                    companies[hit[0]].append(hit[1])
+            boards.save_companies(COMPANIES_FILE, companies)
             # Skip anything removed/applied or already saved: no wasted fetches.
             todo = []
             for url in urls:
@@ -875,18 +900,7 @@ def run_full_deep_scout():
                 hit = boards.slug_from_url(url)
                 if hit and hit[1] not in companies.setdefault(hit[0], []):
                     companies[hit[0]].append(hit[1])
-            SCOUT_STATE.update(message=f"Polling {sum(len(v) for v in companies.values())} company boards.")
-            board_jobs = []
-            for raw in boards.poll_boards(companies, client):
-                url = canonicalize_url(raw["url"])
-                key = job_key(url)
-                if url in removed or key in removed or key in known_keys or not is_valid_deep_job_link(url):
-                    continue
-                job = build_job(raw["title"], raw["text"], url, raw["ats"], raw["company"].replace("-", " ").title(), raw["published_at"])
-                if job and not is_removed(job, removed):
-                    known_keys.add(key)
-                    board_jobs.append(job)
-            boards.save_companies(COMPANIES_FILE, companies)
+
             SCOUT_STATE.update(message=f"Board APIs found {len(board_jobs)} postings. Checking {len(todo)} search links and {len(saved_jobs)} saved jobs.")
 
             deadline = _SCOUT_STARTED + SCOUT_MAX_SECONDS

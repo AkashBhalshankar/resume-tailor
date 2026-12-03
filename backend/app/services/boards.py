@@ -160,6 +160,9 @@ def poll_boards(companies: Dict[str, List[str]], client: httpx.Client, workers: 
     return [job for batch in results for job in batch]
 
 
+KNOWN_URLS: set = set()  # postings already saved: skip their detail fetch
+
+
 SENIOR_LEVELS = {"director", "executive", "mid_senior_level"}
 
 
@@ -178,7 +181,7 @@ def smartrecruiters(slug: str, client: httpx.Client, max_age_days: int = 30, det
         if len(batch) < 100:
             break
         offset += 100
-    out = []
+    wanted = []
     for p in listed:
         loc = (p.get("location") or {}).get("fullLocation", "")
         level = (p.get("experienceLevel") or {}).get("id", "")
@@ -190,16 +193,23 @@ def smartrecruiters(slug: str, client: httpx.Client, max_age_days: int = 30, det
                 continue
         except ValueError:
             pass
-        if len(out) >= detail_cap:
-            break
-        d = client.get(p["ref"], timeout=10.0)
-        if d.status_code != 200:
+        url = f"https://jobs.smartrecruiters.com/{slug}/{p['id']}"
+        if url in KNOWN_URLS or len(wanted) >= detail_cap:
             continue
+        wanted.append((p, loc, released, url))
+
+    def detail(item):
+        p, loc, released, url = item
+        d = client.get(p["ref"], timeout=8.0)
+        if d.status_code != 200:
+            return None
         sections = (d.json().get("jobAd") or {}).get("sections", {})
         text = " ".join(_text(s.get("text", "")) for s in sections.values())
-        out.append({"title": p["name"], "text": f"{loc} {text}",
-                    "url": f"https://jobs.smartrecruiters.com/{slug}/{p['id']}", "ats": "SmartRecruiters",
-                    "company": (p.get("company") or {}).get("name") or slug, "published_at": released})
+        return {"title": p["name"], "text": f"{loc} {text}", "url": url, "ats": "SmartRecruiters",
+                "company": (p.get("company") or {}).get("name") or slug, "published_at": released}
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        out = [j for j in pool.map(detail, wanted) if j]
     return out
 
 
