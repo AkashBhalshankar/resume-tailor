@@ -7,6 +7,7 @@ import * as P from './lib/profiles';
 
 const SESSION_KEY = 'resume_tailor_session_v1';
 const LAST_PROFILE_KEY = 'resume_tailor_last_profile_v1';
+const AUTO_KEY = 'resume_tailor_auto_v1';
 
 function loadSession() {
   try {
@@ -32,6 +33,11 @@ export function AppProvider({ children }) {
   const [note, setNote] = useState(restored?.note || '');
   const [savedId, setSavedId] = useState(restored?.savedId || null);
   const [history, setHistory] = useState(H.loadHistory);
+  const [autoAdd, setAutoAddState] = useState(() => localStorage.getItem(AUTO_KEY) !== 'off');
+  const setAutoAdd = (on) => {
+    setAutoAddState(on);
+    try { localStorage.setItem(AUTO_KEY, on ? 'on' : 'off'); } catch { /* storage blocked */ }
+  };
   const [toasts, setToasts] = useState([]);
   const [base, setBase] = useState(restored?.base || null);
   const [atsBefore, setAtsBefore] = useState(restored?.atsBefore || 0);
@@ -71,9 +77,24 @@ export function AppProvider({ children }) {
     return () => window.removeEventListener('beforeunload', warn);
   }, [unsaved]);
 
-  const begin = (r, a) => {
-    setResume(r); setBase(r); setAnalysis(a); setAtsBefore(runAts(r, { keywords: a.keywords, jd, role }).score); setApplied({}); setDiscarded([]); setNote(''); setSavedId(null);
-    setScreen('review');
+  // Starts a review. With auto-add (or quick mode) every verified suggestion that needs no numbers goes in right away.
+  // Returns how many were added so the caller can tell the user.
+  const begin = (r, a, { quick = false } = {}) => {
+    let cur = r;
+    const records = {};
+    if (autoAdd || quick) {
+      a.suggestions.forEach((s) => {
+        if (s.verified === false || (s.needs_metric && hasPlaceholder(s.text))) return;
+        const res = applySuggestion(cur, s, s.text);
+        if (!res) return;
+        cur = res.resume;
+        records[s.id] = { text: s.text, prev: res.prev, suggestion: s };
+      });
+    }
+    setResume(cur); setBase(r); setAnalysis(a); setAtsBefore(runAts(r, { keywords: a.keywords, jd, role }).score);
+    setApplied(records); setDiscarded([]); setNote(''); setSavedId(null);
+    setScreen(quick ? 'download' : 'review');
+    return Object.keys(records).length;
   };
 
   const accept = (s, text) => {
@@ -196,7 +217,7 @@ export function AppProvider({ children }) {
     screen, setScreen, file, setFile, jd, setJd, company, setCompany, role, setRole, resume, analysis, applied, discarded,
     note, setNote, history, toasts, toast, begin, accept, acceptAll, undo, discard, editBullet, removeBullet, recordHistory, setStatus,
     deleteEntry, startOver, base, atsBefore, applyFix, patchBullets, profiles, profile, setProfile, saveProfile, deleteProfile,
-    addKeywordToSkills, addBullet, updateResume, startFromJob, unsaved,
+    addKeywordToSkills, addBullet, updateResume, startFromJob, unsaved, autoAdd, setAutoAdd,
   };
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

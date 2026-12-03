@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { FileText, Link2, Loader2, Sparkles, X } from 'lucide-react';
+import { FileText, Link2, Loader2, Sparkles, X, Zap } from 'lucide-react';
 import { useApp } from '../store';
 import { analyze, fetchJd, parseJd, parseResume } from '../api';
 import UploadZone from '../components/UploadZone';
@@ -9,7 +9,7 @@ import ActionBar from '../components/ActionBar';
 const MIN_JD = 40;
 
 export default function UploadScreen() {
-  const { file, setFile, jd, setJd, company, setCompany, role, setRole, begin, toast, profiles, profile, setProfile, deleteProfile } = useApp();
+  const { file, setFile, jd, setJd, company, setCompany, role, setRole, begin, toast, profiles, profile, setProfile, deleteProfile, autoAdd, setAutoAdd } = useApp();
   const [phase, setPhase] = useState(-1);
   const [link, setLink] = useState('');
   const [fetching, setFetching] = useState(false);
@@ -31,11 +31,13 @@ export default function UploadScreen() {
     return () => clearTimeout(timer);
   }, [jd, company, role, setCompany, setRole]);
 
-  const loadLink = async () => {
-    if (!link.trim()) return;
+  const loadLink = async (raw = link) => {
+    const url = raw.trim();
+    if (!url) return;
+    setLink(url);
     setFetching(true);
     try {
-      const r = await fetchJd(link.trim());
+      const r = await fetchJd(url);
       setJd(r.jd);
       if (r.company) setCompany(r.company);
       if (r.role) setRole(r.role);
@@ -47,13 +49,26 @@ export default function UploadScreen() {
     }
   };
 
-  const run = async () => {
+  // A link pasted anywhere (link box, description box) or shared from the phone loads the job on its own.
+  const asUrl = (t) => { const m = (t || '').trim().match(/^https?:\/\/\S+$/); return m ? m[0] : null; };
+  const onPasteLink = (e) => {
+    const url = asUrl(e.clipboardData.getData('text'));
+    if (url) { e.preventDefault(); loadLink(url); }
+  };
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search);
+    const shared = asUrl(q.get('shared_url')) || (q.get('shared_text') || '').match(/https?:\/\/\S+/)?.[0];
+    if (shared) { window.history.replaceState({}, '', window.location.pathname); loadLink(shared); }
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const run = async (quick = false) => {
     setPhase(profile ? 1 : 0);
     try {
       const resume = profile ? structuredClone(profile.resume) : (await parseResume(file)).resume;
       setPhase(1);
       const analysis = await analyze(resume, jd.trim());
-      begin(resume, analysis);
+      const added = begin(resume, analysis, { quick });
+      if (added) toast(`${added} safe change${added === 1 ? '' : 's'} added for you. Review the rest.`, 'success');
       if (analysis.jd_truncated) toast('Job description is very long. Only the first 8,000 characters were analyzed.', 'info');
     } catch (e) {
       toast(e.message, 'error');
@@ -101,13 +116,13 @@ export default function UploadScreen() {
           <form className="mb-3 flex gap-2" onSubmit={(e) => { e.preventDefault(); loadLink(); }}>
             <div className="relative min-w-0 flex-1">
               <Link2 size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink/40" />
-              <input className="input !pl-9" type="url" inputMode="url" value={link} onChange={(e) => setLink(e.target.value)} placeholder="Paste the job link" aria-label="Job link" />
+              <input className="input !pl-9" type="url" inputMode="url" value={link} onChange={(e) => setLink(e.target.value)} placeholder="Paste the job link" aria-label="Job link" onPaste={onPasteLink} />
             </div>
             <button type="submit" disabled={!link.trim() || fetching} className="btn-outline shrink-0">
               {fetching ? <Loader2 size={16} className="animate-spin" /> : 'Fetch'}
             </button>
           </form>
-          <textarea id="jd" value={jd} onChange={(e) => setJd(e.target.value)} placeholder="…or paste the full job description here"
+          <textarea id="jd" value={jd} onChange={(e) => setJd(e.target.value)} onPaste={onPasteLink} placeholder="…or paste the full job description here"
             className="input min-h-[160px] flex-1 sm:min-h-[220px] resize-none leading-relaxed" />
           <p className={`mt-1.5 text-xs transition-colors ${jd && jd.trim().length < MIN_JD ? 'text-warn' : 'text-ink/45'}`}>
             {jd.trim().length < MIN_JD ? `Add a little more, at least ${MIN_JD} characters.` : `${jd.trim().length.toLocaleString()} characters`}
@@ -116,11 +131,18 @@ export default function UploadScreen() {
             <input className="input" value={company} onChange={(e) => setCompany(e.target.value)} placeholder="Company (optional)" aria-label="Company" />
             <input className="input" value={role} onChange={(e) => setRole(e.target.value)} placeholder="Role (optional)" aria-label="Role" />
           </div>
+          <label className="mt-4 flex cursor-pointer items-center gap-2 text-sm text-ink/70">
+            <input type="checkbox" checked={autoAdd} onChange={(e) => setAutoAdd(e.target.checked)} className="size-4 accent-blue-700" />
+            Auto-add safe changes (checked against your resume, no missing numbers)
+          </label>
         </section>
       </div>
 
-      <ActionBar hint="Your resume text goes to your own backend and the AI providers you configured." right={
-        <button onClick={run} disabled={!ready || phase >= 0} className="btn-primary"><Sparkles size={16} /> Analyze match</button>
+      <ActionBar hint="Quick tailor adds the safe changes and takes you straight to the download." right={
+        <>
+          <button onClick={() => run(true)} disabled={!ready || phase >= 0} className="btn-outline"><Zap size={16} /> Quick tailor</button>
+          <button onClick={() => run(false)} disabled={!ready || phase >= 0} className="btn-primary"><Sparkles size={16} /> Analyze match</button>
+        </>
       } />
       {phase >= 0 && <LoadingOverlay steps={profile ? ['Loading your profile', 'Matching against the job'] : ['Reading your PDF', 'Matching against the job']} current={phase} />}
     </>
