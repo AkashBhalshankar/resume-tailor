@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import List, Dict, Optional
 from urllib.parse import parse_qsl, quote_plus, urlencode, urlsplit, urlunsplit
 from fastapi import APIRouter, BackgroundTasks
+from app.services import boards
 import httpx
 from bs4 import BeautifulSoup
 try:
@@ -29,6 +30,7 @@ router = APIRouter(prefix="/api/jobs", tags=["Jobs"])
 BASE_DIR = Path(r"D:\AIEngineer\ai_job_research_agent_full_project")
 TARGET_FILE = str(BASE_DIR / "curated_jobs_strict_2yo.json")
 REMOVED_FILE = str(BASE_DIR / "removed_jobs.json")
+COMPANIES_FILE = BASE_DIR / "scout_companies.json"
 
 # AIDLC scoring stack keywords: base 70, +4 per matched group, cap 96
 STACK_KEYWORD_GROUPS = [
@@ -48,8 +50,13 @@ EXCLUDE_TITLE_PLAIN = [
     "test automation", "tester", "devops", "data analyst", "data engineer",
     "business analyst", "sales", "marketing", "hr", "human resources",
     "recruiter", "finance", "accountant", "legal", "designer", "graphic",
+    "senior", "staff", "principal", "lead", "manager", "head", "consultant", "solutions",
 ]
-EXCLUDE_TITLE_REGEX = [r"\bii\b", r"\biii\b", r"\biv\b", r"\bsr\b"]
+EXCLUDE_TITLE_REGEX = [
+    r"\bii\b", r"\biii\b", r"\biv\b", r"\bsr\b",
+    r"engineer\s*[3-9]\b", r"\b(?:sde|sse|swe)\s*[3-9]\b", r"\bl[4-9]\b",
+    r"site reliability", r"\bsre\b", r"database reliability", r"support engineer", r"quality engineer",
+]
 
 # Remote-only indicators (zero tolerance)
 REMOTE_KEYWORDS = [
@@ -146,12 +153,13 @@ MAX_SEARCH_QUERIES = int(os.getenv("MAX_SEARCH_QUERIES", str(len(SEARCH_QUERIES)
 MAX_RESULTS_PER_QUERY = int(os.getenv("MAX_RESULTS_PER_QUERY", "30"))
 SEARCH_DELAY = float(os.getenv("SEARCH_DELAY", "1.0"))
 SCOUT_MAX_SECONDS = int(os.getenv("SCOUT_MAX_SECONDS", "240"))
-VERIFY_WORKERS = int(os.getenv("VERIFY_WORKERS", "8"))
+SEARCH_BUDGET_SECONDS = int(os.getenv("SEARCH_BUDGET_SECONDS", "30"))
+VERIFY_WORKERS =int(os.getenv("VERIFY_WORKERS", "8"))
 _SCOUT_STARTED = 0.0
 
 
 def _out_of_time() -> bool:
-    return bool(_SCOUT_STARTED) and time.monotonic() - _SCOUT_STARTED > SCOUT_MAX_SECONDS * 0.6
+    return bool(_SCOUT_STARTED) and time.monotonic() - _SCOUT_STARTED > SEARCH_BUDGET_SECONDS
 
 
 SCOUT_STATE = {
@@ -234,6 +242,11 @@ def job_key(url: str) -> str:
 def identity_key(job: Dict) -> str:
     """Same company+title+city is the same posting even when the URL differs."""
     return "id:" + "|".join(re.sub(r"\s+", " ", str(job.get(k, "")).strip().lower()) for k in ("company", "title", "location"))
+
+
+def title_allowed(title: str) -> bool:
+    low = title.lower()
+    return not any(re.search(rf"\b{re.escape(b)}\b", low) for b in EXCLUDE_TITLE_PLAIN) and not any(re.search(p, low) for p in EXCLUDE_TITLE_REGEX)
 
 
 def normalize_saved(job: Dict) -> Dict:
@@ -572,6 +585,100 @@ def resume_alignment_score(text: str, matched_skills: List[str]) -> int:
     matched = sum(1 for skill in matched_skills if skill.lower() in tokens or skill.lower().replace("_", " ") in resume_text)
     return min(12, matched * 2)
 
+def build_job(title: str, text: str, url: str, ats_name: str, company_name: str, published_at: str) -> Optional[Dict]:
+    """Apply every gate to one posting and score it. Shared by page scraping and board APIs."""
+    if not text or not title or len(text) < 100:
+        return None
+
+    title_lower = title.lower()
+    text_lower = text.lower()
+
+    # GATE 1: Early-career experience compatibility.
+    min_exp, max_exp = parse_experience_bounds(text)
+    if not is_experience_compatible(text):
+        print(f"[AIDLC REJECT: SENIOR EXP ({min_exp}-{max_exp} yrs)] {title} ({company_name})")
+        return None
+
+    if is_internship(title, text):
+        print(f"[AIDLC REJECT: INTERNSHIP] {title}")
+        return None
+
+    if not is_recent_posting(published_at):
+        print(f"[AIDLC REJECT: STALE POSTING] {title} ({published_at})")
+        return None
+
+    # GATE 2: Senior / non-engineering title elimination
+    for bad in EXCLUDE_TITLE_PLAIN:
+        if re.search(rf"\b{re.escape(bad)}\b", title_lower):
+            print(f"[AIDLC REJECT: TITLE] {title}")
+            return None
+    for pattern in EXCLUDE_TITLE_REGEX:
+        if re.search(pattern, title_lower):
+            print(f"[AIDLC REJECT: TITLE] {title}")
+            return None
+
+    # GATE 3: Prefer known Indian hubs and reject remote-only listings.
+    location = detect_location(text_lower, title_lower)
+    if location is None:
+        print(f"[AIDLC REJECT: LOCATION/REMOTE] {title}")
+        return None
+
+    workplace_type = detect_workplace_type(text_lower)
+
+    # AI relevance check
+    AI_KEYWORDS = [
+        "artificial intelligence", "machine learning", "ml ", "ai ", "llm",
+        "generative ai", "gen ai", "deep learning", "nlp", "neural network",
+        "langchain", "langgraph", "rag", "pytorch", "tensorflow",
+        "computer vision", "hugging face", "transformers", "data science",
+    "mlops", "prompt engineering", "ai engineer", "ai developer",
+    "ml engineer", "ml developer", "generative", "machine-learning",
+    "artificial-intelligence", "llmops", "vector search", "semantic search",
+    "chatgpt", "claude", "gemini", "llama", "fine-tuning", "training",
+    "inference", "neural", "deep-learning", "pytorch", "tensorflow",
+    "langchain", "langgraph", "rag", "software", "application", "development"
+    ]
+
+    blob = f"{title_lower} {text_lower[:1500]}"
+    if not any(k in blob for k in AI_KEYWORDS):
+        print(f"[AIDLC REJECT: NOT AI-RELATED] {title}")
+        return None
+
+    # Matched stack skills & alignment score
+    matched_skills = [
+        name for name, aliases in STACK_KEYWORD_GROUPS
+        if any(a in text_lower or a in title_lower for a in aliases)
+    ]
+    if not matched_skills:
+        return None
+
+    title_boost = 8 if re.search(r"\b(ai|ml|llm|nlp|genai|generative|machine learning|data scien\w*)\b", title_lower) else 0
+    junior_boost = 4 if re.search(r"\b(junior|associate|graduate|entry|fresher|jr)\b", title_lower) else 0
+    score = min(100, 66 + (len(matched_skills) * 4) + title_boost + junior_boost + resume_alignment_score(text_lower, matched_skills))
+
+    if min_exp == 0 and max_exp == 0:
+        exp_label = "0-2 Years"
+    else:
+        exp_label = f"{min_exp}-{max_exp} Years"
+
+    return {
+        "id": f"job-{hashlib.sha256(url.encode('utf-8')).hexdigest()[:16]}",
+        "title": title.split(" - ")[0].strip(),
+        "company": company_name.replace("-", " "),
+        "location": location,
+        "workplace_type": workplace_type,
+        "ats": ats_name,
+        "url": url,
+        "experience_range": exp_label,
+        "match_score": score,
+        "matched_skills": [s.title() for s in matched_skills[:6]],
+        "tailoring_blueprint": build_tailoring_blueprint(matched_skills[:3]),
+        "published_at": published_at or None,
+        "last_verified": datetime.now(timezone.utc).isoformat(),
+        "description": re.sub(r"\s+", " ", text).strip()[:6000],
+    }
+
+
 def extract_and_validate_posting(url: str, client: httpx.Client) -> Dict:
     try:
         url = canonicalize_url(url)
@@ -667,94 +774,7 @@ def extract_and_validate_posting(url: str, client: httpx.Client) -> Dict:
                     except json.JSONDecodeError:
                         pass
 
-        if not text or not title or len(text) < 100:
-            return None
-
-        title_lower = title.lower()
-        text_lower = text.lower()
-
-        # GATE 1: Early-career experience compatibility.
-        min_exp, max_exp = parse_experience_bounds(text)
-        if not is_experience_compatible(text):
-            print(f"[AIDLC REJECT: SENIOR EXP ({min_exp}-{max_exp} yrs)] {title} ({company_name})")
-            return None
-
-        if is_internship(title, text):
-            print(f"[AIDLC REJECT: INTERNSHIP] {title}")
-            return None
-
-        if not is_recent_posting(published_at):
-            print(f"[AIDLC REJECT: STALE POSTING] {title} ({published_at})")
-            return None
-
-        # GATE 2: Senior / non-engineering title elimination
-        for bad in EXCLUDE_TITLE_PLAIN:
-            if re.search(rf"\b{re.escape(bad)}\b", title_lower):
-                print(f"[AIDLC REJECT: TITLE] {title}")
-                return None
-        for pattern in EXCLUDE_TITLE_REGEX:
-            if re.search(pattern, title_lower):
-                print(f"[AIDLC REJECT: TITLE] {title}")
-                return None
-
-        # GATE 3: Prefer known Indian hubs and reject remote-only listings.
-        location = detect_location(text_lower, title_lower)
-        if location is None:
-            print(f"[AIDLC REJECT: LOCATION/REMOTE] {title}")
-            return None
-
-        workplace_type = detect_workplace_type(text_lower)
-
-        # AI relevance check
-        AI_KEYWORDS = [
-            "artificial intelligence", "machine learning", "ml ", "ai ", "llm",
-            "generative ai", "gen ai", "deep learning", "nlp", "neural network",
-            "langchain", "langgraph", "rag", "pytorch", "tensorflow",
-            "computer vision", "hugging face", "transformers", "data science",
-        "mlops", "prompt engineering", "ai engineer", "ai developer",
-        "ml engineer", "ml developer", "generative", "machine-learning",
-        "artificial-intelligence", "llmops", "vector search", "semantic search",
-        "chatgpt", "claude", "gemini", "llama", "fine-tuning", "training",
-        "inference", "neural", "deep-learning", "pytorch", "tensorflow",
-        "langchain", "langgraph", "rag", "software", "application", "development"
-        ]
-
-        blob = f"{title_lower} {text_lower[:1500]}"
-        if not any(k in blob for k in AI_KEYWORDS):
-            print(f"[AIDLC REJECT: NOT AI-RELATED] {title}")
-            return None
-
-        # Matched stack skills & alignment score
-        matched_skills = [
-            name for name, aliases in STACK_KEYWORD_GROUPS
-            if any(a in text_lower or a in title_lower for a in aliases)
-        ]
-        if not matched_skills:
-            return None
-
-        score = min(100, 70 + (len(matched_skills) * 4) + resume_alignment_score(text_lower, matched_skills))
-
-        if min_exp == 0 and max_exp == 0:
-            exp_label = "0-2 Years"
-        else:
-            exp_label = f"{min_exp}-{max_exp} Years"
-
-        return {
-            "id": f"job-{hashlib.sha256(url.encode('utf-8')).hexdigest()[:16]}",
-            "title": title.split(" - ")[0].strip(),
-            "company": company_name.replace("-", " "),
-            "location": location,
-            "workplace_type": workplace_type,
-            "ats": ats_name,
-            "url": url,
-            "experience_range": exp_label,
-            "match_score": score,
-            "matched_skills": [s.title() for s in matched_skills[:6]],
-            "tailoring_blueprint": build_tailoring_blueprint(matched_skills[:3]),
-            "published_at": published_at or None,
-            "last_verified": datetime.now(timezone.utc).isoformat(),
-            "description": re.sub(r"\s+", " ", text).strip()[:6000],
-        }
+        return build_job(title, text, url, ats_name, company_name, published_at)
     except (httpx.HTTPError, ValueError, KeyError, IndexError, AttributeError, TypeError, json.JSONDecodeError) as exc:
         print(f"[AIDLC EXTRACT: FAILED] {url}: {exc}")
         return None
@@ -790,6 +810,17 @@ def _verify_url(url: str, client: httpx.Client) -> Optional[Dict]:
 
 
 def _still_live(job: Dict, client: httpx.Client) -> bool:
+    """Board APIs know exactly which postings are open; page probes are fooled by JS shells."""
+    from fastapi import HTTPException
+    from app.services import jd_fetch
+    try:
+        jd_fetch.fetch_job(job.get("url", ""))
+        return True
+    except HTTPException as exc:
+        if exc.status_code == 422 and "closed" in str(exc.detail):
+            return False
+    except Exception:
+        pass
     return is_url_live(job.get("url", ""), client)
 
 
@@ -810,7 +841,7 @@ def run_full_deep_scout():
                         saved_jobs = json.load(f)
                 except (OSError, json.JSONDecodeError) as exc:
                     print(f"[AIDLC HISTORY: CURATED FILE UNREADABLE] {exc}")
-            saved_jobs = [normalize_saved(j) for j in saved_jobs]
+            saved_jobs = [normalize_saved(j) for j in saved_jobs if title_allowed(j.get("title", ""))]
             saved_jobs = [j for j in saved_jobs if not is_removed(j, removed)]
             known_keys = {job_key(j["url"]) for j in saved_jobs if j.get("url")}
 
@@ -823,10 +854,34 @@ def run_full_deep_scout():
                     continue
                 known_keys.add(key)
                 todo.append(url)
-            SCOUT_STATE.update(message=f"Checking {len(todo)} new postings and {len(saved_jobs)} saved jobs.")
+            # Snowball: every company seen in search results gets its whole board polled next time.
+            companies = boards.load_companies(COMPANIES_FILE)
+            for url in urls:
+                hit = boards.slug_from_url(url)
+                if hit and hit[1] not in companies.setdefault(hit[0], []):
+                    companies[hit[0]].append(hit[1])
+            SCOUT_STATE.update(message=f"Polling {sum(len(v) for v in companies.values())} company boards.")
+            board_jobs = []
+            for raw in boards.poll_boards(companies, client):
+                url = canonicalize_url(raw["url"])
+                key = job_key(url)
+                if url in removed or key in removed or key in known_keys or not is_valid_deep_job_link(url):
+                    continue
+                job = build_job(raw["title"], raw["text"], url, raw["ats"], raw["company"].replace("-", " ").title(), raw["published_at"])
+                if job and not is_removed(job, removed):
+                    known_keys.add(key)
+                    board_jobs.append(job)
+            boards.save_companies(COMPANIES_FILE, companies)
+            SCOUT_STATE.update(message=f"Board APIs found {len(board_jobs)} postings. Checking {len(todo)} search links and {len(saved_jobs)} saved jobs.")
 
             deadline = _SCOUT_STARTED + SCOUT_MAX_SECONDS
             verified_jobs, seen = [], set()
+            for job in board_jobs:
+                ident = identity_key(job)
+                if ident not in seen:
+                    seen.add(ident)
+                    job["fingerprint"] = job_fingerprint(job)
+                    verified_jobs.append(job)
             with ThreadPoolExecutor(max_workers=VERIFY_WORKERS) as pool:
                 new_futures = [pool.submit(_verify_url, u, client) for u in todo]
                 live_futures = [(j, pool.submit(_still_live, j, client)) for j in saved_jobs]

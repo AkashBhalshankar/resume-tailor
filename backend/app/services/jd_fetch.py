@@ -61,12 +61,33 @@ def _api_posting(client: httpx.Client, url: str) -> dict | None:
             return {"role": d.get("title", ""), "company": co.replace("-", " ").title(), "text": _html_text(d.get("content", ""))}
         if res.status_code == 404:
             raise HTTPException(422, "That job is closed or the link is wrong.")
-    if host == "jobs.lever.co" and len(segs) == 2:
-        res = client.get(f"https://api.lever.co/v0/postings/{segs[0]}/{segs[1]}", params={"mode": "json"})
+    if host == "jobs.lever.co" and segs:
+        co, job = segs[0], segs[1] if len(segs) > 1 else ""
+        res = client.get(f"https://api.lever.co/v0/postings/{co}/{job}", params={"mode": "json"})
         if res.status_code == 200:
             d = res.json()
-            return {"role": d.get("text", ""), "company": segs[0].replace("-", " ").title(), "text": _clean(d.get("descriptionPlain", ""))}
+            lists = " ".join(f"{x.get('text', '')} {_html_text(x.get('content', ''))}" for x in d.get("lists", []))
+            text = _clean(" ".join([d.get("descriptionPlain", ""), lists, d.get("additionalPlain", "")]))
+            return {"role": d.get("text", ""), "company": co.replace("-", " ").title(), "text": text}
         if res.status_code == 404:
+            raise HTTPException(422, "That job is closed or the link is wrong.")
+    if host == "jobs.ashbyhq.com" and len(segs) >= 2:
+        co, job = segs[0], segs[1]
+        res = client.get(f"https://api.ashbyhq.com/posting-api/job-board/{co}")
+        if res.status_code == 200:
+            for d in res.json().get("jobs", []):
+                if d.get("id") == job or (d.get("jobUrl") or "").rstrip("/").endswith(job):
+                    return {"role": d.get("title", ""), "company": co.replace("-", " ").title(),
+                            "text": _clean(d.get("descriptionPlain") or _html_text(d.get("descriptionHtml", "")))}
+            raise HTTPException(422, "That job is closed or the link is wrong.")
+    if host == "apply.workable.com" and len(segs) >= 3 and segs[1] == "j":
+        co, code = segs[0], segs[2]
+        res = client.get(f"https://apply.workable.com/api/v1/widget/accounts/{co}", params={"details": "true"})
+        if res.status_code == 200:
+            for d in res.json().get("jobs", []):
+                if str(d.get("shortcode", "")).lower() == code.lower():
+                    return {"role": d.get("title", ""), "company": res.json().get("name") or co.replace("-", " ").title(),
+                            "text": _html_text(d.get("description", ""))}
             raise HTTPException(422, "That job is closed or the link is wrong.")
     return None
 
@@ -107,4 +128,8 @@ def fetch_job(url: str) -> dict:
         raise HTTPException(422, "Could not open that link. Paste the description instead.")
     if len(found["text"]) < MIN_CHARS:
         raise HTTPException(422, "Could not read the job details (the page may need a login or JavaScript). Paste the description instead.")
-    return {"jd": found["text"][:LIMIT], "company": found["company"].strip(), "role": found["role"].strip()}
+    company = found["company"].strip()
+    host = (urlsplit(url).hostname or "").lower()
+    if not company and host.endswith(".keka.com"):
+        company = host.split(".")[0].title()
+    return {"jd": found["text"][:LIMIT], "company": company, "role": found["role"].strip()}

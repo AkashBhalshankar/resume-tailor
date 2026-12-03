@@ -103,6 +103,15 @@ class ScoutDedupeTests(unittest.TestCase):
         self.assertTrue(scout.is_removed({"id": "z", "url": "https://jobs.lever.co/acme/abc"}, legacy))
 
 
+class ScoutTitleTests(unittest.TestCase):
+    def test_title_gate(self):
+        from app.routes.scout import title_allowed
+        for t in ('Senior AI Engineer', 'Software Engineer 3', 'Engineering Manager, AI', 'Site Reliability Engineer', 'Staff Engineer'):
+            self.assertFalse(title_allowed(t), t)
+        for t in ('AI Engineer', 'Junior ML Engineer', 'Software Engineer, Core Technology', 'Generative AI Engineer'):
+            self.assertTrue(title_allowed(t), t)
+
+
 class PdfTests(unittest.TestCase):
     def test_long_note_paginates(self):
         pdf = render_text_to_pdf("Hello world.\n\n" + ("long line " * 2000))
