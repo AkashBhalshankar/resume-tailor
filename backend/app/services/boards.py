@@ -205,3 +205,30 @@ def smartrecruiters(slug: str, client: httpx.Client, max_age_days: int = 30, det
 
 FETCHERS["smartrecruiters"] = smartrecruiters
 SEED_COMPANIES["smartrecruiters"] = ["BoschGroup", "Eurofins", "Experian", "Cars24", "Freshworks", "ServiceNow", "Sutherland"]
+
+
+def discover(names: List[str], client: httpx.Client, existing: Dict[str, List[str]], workers: int = 16) -> Dict[str, List[str]]:
+    """Probe every name against every ATS; keep a board only when it has India tech postings now."""
+    from app.services.company_names import slug_variants
+    known = {(a, s.lower()) for a, v in existing.items() for s in v}
+    tasks = []
+    for name in names:
+        for slug in slug_variants(name):
+            for ats in FETCHERS:
+                if (ats, slug.lower()) not in known:
+                    tasks.append((ats, slug if ats == "smartrecruiters" else slug.lower()))
+
+    def probe(task):
+        ats, slug = task
+        try:
+            kwargs = {"detail_cap": 3} if ats == "smartrecruiters" else {}
+            return (ats, slug) if FETCHERS[ats](slug, client, **kwargs) else None
+        except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError):
+            return None
+
+    found: Dict[str, List[str]] = {}
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        for hit in pool.map(probe, tasks):
+            if hit:
+                found.setdefault(hit[0], []).append(hit[1])
+    return found

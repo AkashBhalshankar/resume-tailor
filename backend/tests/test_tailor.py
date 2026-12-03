@@ -127,6 +127,18 @@ class ScoutFreshTests(unittest.TestCase):
         self.assertEqual(job_key("https://jobs.smartrecruiters.com/Acme/744000-ai-engineer"), job_key("https://jobs.smartrecruiters.com/Acme/744000"))
 
 
+class DiscoveryTests(unittest.TestCase):
+    def test_slug_variants(self):
+        from app.services.company_names import slug_variants
+        self.assertEqual(slug_variants("Mad Street Den"), ["madstreetden", "mad-street-den", "mad"])
+        self.assertEqual(slug_variants("Cult.fit"), ["cultfit", "cult-fit", "cult"])
+
+    def test_slug_from_url(self):
+        from app.services.boards import slug_from_url
+        self.assertEqual(slug_from_url("https://jobs.smartrecruiters.com/BoschGroup/744"), ("smartrecruiters", "BoschGroup"))
+        self.assertEqual(slug_from_url("https://jobs.lever.co/Cred/abc"), ("lever", "cred"))
+
+
 class PdfTests(unittest.TestCase):
     def test_long_note_paginates(self):
         pdf = render_text_to_pdf("Hello world.\n\n" + ("long line " * 2000))

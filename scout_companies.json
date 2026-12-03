@@ -24,7 +24,13 @@
     "snowflake",
     "zapier",
     "airtable",
-    "lovable"
+    "lovable",
+    "tekion",
+    "uipath",
+    "bureau",
+    "anyscale",
+    "apollo",
+    "kong"
   ],
   "greenhouse": [
     "databricks",
@@ -68,7 +74,24 @@
     "innovaccer",
     "cars24",
     "swiggy",
-    "zomato"
+    "zomato",
+    "sigmoid",
+    "turing",
+    "nasdaq",
+    "appian",
+    "celonis",
+    "anaplan",
+    "togetherai",
+    "cresta",
+    "zoominfo",
+    "newrelic",
+    "sumologic",
+    "jfrog",
+    "launchdarkly",
+    "smartsheet",
+    "fivetran",
+    "starburst",
+    "dominodatalab"
   ],
   "lever": [
     "cred",
@@ -102,7 +125,9 @@
     "turgon-ai",
     "brillio-2",
     "tryjeeves",
-    "gohighlevel"
+    "gohighlevel",
+    "coupa",
+    "outreach"
   ],
   "smartrecruiters": [
     "BoschGroup",
@@ -111,7 +136,8 @@
     "Cars24",
     "Freshworks",
     "ServiceNow",
-    "Sutherland"
+    "Sutherland",
+    "westerndigital"
   ],
   "workable": [
     "digitals",

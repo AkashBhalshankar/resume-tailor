@@ -1026,3 +1026,35 @@ async def trigger_search(background_tasks: BackgroundTasks):
         return {"status": "running", "message": "A scout run is already in progress."}
     background_tasks.add_task(run_full_deep_scout)
     return {"status": "started", "message": "Scout started.", "status_url": "/api/jobs/scout-status"}
+
+
+DISCOVER_STATE = {"status": "idle", "message": "No discovery run yet.", "added": 0}
+
+
+def run_company_discovery():
+    from app.services import company_names
+    DISCOVER_STATE.update(status="running", message="Probing company names against job boards.", added=0)
+    try:
+        with httpx.Client(headers={"User-Agent": "Mozilla/5.0"}, timeout=10.0, limits=httpx.Limits(max_connections=32)) as client:
+            existing = boards.load_companies(COMPANIES_FILE)
+            found = boards.discover(company_names.all_names(), client, existing)
+        for ats, slugs in found.items():
+            existing[ats] = list(dict.fromkeys(existing.get(ats, []) + slugs))
+        boards.save_companies(COMPANIES_FILE, existing)
+        added = sum(len(v) for v in found.values())
+        DISCOVER_STATE.update(status="completed", added=added, message=f"Added {added} company boards; {sum(len(v) for v in existing.values())} total.")
+    except Exception as exc:
+        DISCOVER_STATE.update(status="failed", message=f"Discovery failed: {exc}")
+
+
+@router.post("/discover-companies")
+async def discover_companies(background_tasks: BackgroundTasks):
+    if DISCOVER_STATE["status"] == "running":
+        return {"status": "running", "message": DISCOVER_STATE["message"]}
+    background_tasks.add_task(run_company_discovery)
+    return {"status": "started", "message": "Discovery started (about a minute).", "status_url": "/api/jobs/discover-status"}
+
+
+@router.get("/discover-status", response_model=Dict)
+async def discover_status():
+    return dict(DISCOVER_STATE)
