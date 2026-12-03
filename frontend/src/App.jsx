@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import JobList from './components/JobList';
 import { Briefcase, FileText } from 'lucide-react';
 import { AppProvider, useApp } from './store';
+import { addEntry } from './lib/history';
 import Header from './components/Header';
 import Toasts from './components/Toasts';
 import UploadScreen from './screens/UploadScreen';
@@ -10,7 +11,7 @@ import EditResumeScreen from './screens/EditResumeScreen';
 import DownloadScreen from './screens/DownloadScreen';
 import OutreachScreen from './screens/OutreachScreen';
 import HistoryScreen from './screens/HistoryScreen';
-import { getCuratedJobs, getRemovedJobs, deleteJob } from './api';
+import { getCuratedJobs, getRemovedJobs, deleteJob, markJobApplied, fetchJd } from './api';
 
 const SCREENS = {
   upload: UploadScreen,
@@ -21,9 +22,22 @@ const SCREENS = {
   history: HistoryScreen,
 };
 
-function TailorApp() {
-  const { screen, resume } = useApp();
-  const needsResume = ['review', 'edit', 'download', 'outreach'].includes(screen);
+function TailorApp({ pendingJob, clearPending }) {
+  const { screen, resume, applied, startFromJob, toast, unsaved } = useApp();
+
+  useEffect(() => {
+    if (!pendingJob) return;
+    clearPending();
+    if (unsaved && !window.confirm('Replace your current tailoring with this job?')) return;
+    startFromJob({ jd: pendingJob.description, company: pendingJob.company, role: pendingJob.title });
+    if (!pendingJob.description) {
+      fetchJd(pendingJob.url)
+        .then((r) => startFromJob({ jd: r.jd, company: pendingJob.company || r.company, role: pendingJob.title || r.role }))
+        .catch(() => toast('Could not load the job description. Paste it on this screen.', 'info'));
+    }
+  }, [pendingJob]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const needsResume = ['review', 'edit', 'download'].includes(screen);
   const Screen = SCREENS[!resume && needsResume ? 'upload' : screen];
   return (
     <div className="flex min-h-screen flex-col">
@@ -36,7 +50,7 @@ function TailorApp() {
   );
 }
 
-function ScoutApp() {
+function ScoutApp({ onTailor }) {
   const [jobs, setJobs] = useState([]);
   const [removed, setRemoved] = useState(new Set());
 
@@ -71,6 +85,24 @@ function ScoutApp() {
     }
   };
 
+  const handleApplied = async (job) => {
+    try {
+      await markJobApplied(job.id);
+      addEntry({
+        id: `applied-${job.id}`,
+        company: job.company,
+        role: job.title,
+        url: job.url,
+        status: 'Applied',
+        score: job.match_score ?? job.score ?? 0,
+        date: new Date().toISOString(),
+      });
+      setJobs((prev) => prev.filter((j) => j.id !== job.id));
+    } catch (err) {
+      console.log('Mark applied failed:', err);
+    }
+  };
+
   useEffect(() => {
     fetchJobs();
     const interval = setInterval(fetchJobs, 3600000); // auto-refresh every 1 hour
@@ -79,12 +111,12 @@ function ScoutApp() {
 
   return (
     <div className="min-h-screen bg-[#F8FAFC] text-slate-800 flex flex-col font-sans">
-      <header className="h-16 bg-white border-b border-[#E2E8F0] px-6 flex items-center justify-between sticky top-0 z-20 shadow-xs">
+      <header className="h-16 bg-white border-b border-[#E2E8F0] px-4 sm:px-6 flex items-center justify-between sticky top-0 z-20 shadow-xs">
         <div className="flex items-center gap-3">
           <div className="w-8 h-8 rounded-lg bg-blue-700 text-white flex items-center justify-center font-bold text-sm">AI</div>
           <div>
             <h1 className="text-sm font-bold text-slate-900 leading-tight">Deep Research Job Agent</h1>
-            <p className="text-[11px] text-slate-500">AI Roles � Early career (up to 8 years) � Indian hubs � No remote � Auto-refresh every 1 hour</p>
+            <p className="hidden text-[11px] text-slate-500 sm:block">AI Roles � Early career (up to 8 years) � Indian hubs � No remote � Auto-refresh every 1 hour</p>
           </div>
         </div>
         <div className="hidden sm:flex items-center gap-2">
@@ -92,8 +124,8 @@ function ScoutApp() {
           <span className="px-2.5 py-1 bg-blue-50 text-blue-800 rounded-full text-xs font-semibold border border-blue-200">8 YoE Ceiling</span>
         </div>
       </header>
-      <main className="flex-1 p-5 max-w-[1600px] w-full mx-auto overflow-hidden">
-        <JobList jobs={jobs} onRefresh={fetchJobs} onRemove={handleRemove} />
+      <main className="flex-1 p-3 sm:p-5 max-w-[1600px] w-full mx-auto overflow-hidden">
+        <JobList jobs={jobs} onRefresh={fetchJobs} onRemove={handleRemove} onApplied={handleApplied} onTailor={onTailor} />
       </main>
     </div>
   );
@@ -101,40 +133,26 @@ function ScoutApp() {
 
 export default function App() {
   const [view, setView] = useState('tailor');
+  const [pendingJob, setPendingJob] = useState(null);
 
   return (
     <>
-      <nav className="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 bg-white/90 backdrop-blur border border-slate-200 rounded-full shadow-lg px-2 py-1 flex gap-1">
-        <button
-          onClick={() => setView('scout')}
-          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium transition cursor-pointer ${
-            view === 'scout'
-              ? 'bg-blue-600 text-white shadow-xs'
-              : 'text-slate-600 hover:text-slate-900'
-          }`}
-        >
-          <Briefcase className="w-3.5 h-3.5" /> Scout
-        </button>
+      <button
+        onClick={() => setView(view === 'tailor' ? 'scout' : 'tailor')}
+        aria-label={view === 'tailor' ? 'Switch to job Scout' : 'Switch to Resume Tailor'}
+        title={view === 'tailor' ? 'Switch to Scout' : 'Switch to Resume Tailor'}
+        className="fixed right-2 top-[72px] z-50 grid size-10 place-items-center rounded-full border border-slate-200 bg-white/80 text-slate-600 shadow backdrop-blur transition hover:bg-white hover:text-blue-700 active:scale-95 cursor-pointer"
+      >
+        {view === 'tailor' ? <Briefcase className="w-4 h-4" /> : <FileText className="w-4 h-4" />}
+      </button>
 
-        <button
-          onClick={() => setView('tailor')}
-          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium transition cursor-pointer ${
-            view === 'tailor'
-              ? 'bg-blue-600 text-white shadow-xs'
-              : 'text-slate-600 hover:text-slate-900'
-          }`}
-        >
-          <FileText className="w-3.5 h-3.5" /> Resume Tailor
-        </button>
-      </nav>
-
-      {view === 'scout' ? (
-        <ScoutApp />
-      ) : (
+      {view === 'scout' && <ScoutApp onTailor={(job) => { setPendingJob(job); setView('tailor'); }} />}
+      {/* Stays mounted while hidden so an in-progress resume is not lost when you peek at Scout. */}
+      <div className={view === 'tailor' ? '' : 'hidden'}>
         <AppProvider>
-          <TailorApp />
+          <TailorApp pendingJob={pendingJob} clearPending={() => setPendingJob(null)} />
         </AppProvider>
-      )}
+      </div>
     </>
   );
 }

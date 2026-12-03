@@ -16,7 +16,7 @@ export default function UploadZone({ file, onFile }) {
 
   if (file) {
     return (
-      <div className="animate-pop flex min-h-[300px] flex-col items-center justify-center gap-3 rounded-2xl border border-accent/30 bg-accent/5 p-6 text-center">
+      <div className="animate-pop flex min-h-[180px] flex-col items-center justify-center gap-3 rounded-2xl border border-accent/30 sm:min-h-[300px] bg-accent/5 p-6 text-center">
         <span className="grid size-14 place-items-center rounded-2xl bg-accent text-white shadow-lg shadow-accent/25"><FileText size={26} /></span>
         <div>
           <p className="max-w-[260px] truncate font-semibold">{file.name}</p>
@@ -34,7 +34,7 @@ export default function UploadZone({ file, onFile }) {
       onDragOver={(e) => { e.preventDefault(); setDrag(true); }}
       onDragLeave={() => setDrag(false)}
       onDrop={(e) => { e.preventDefault(); setDrag(false); take(e.dataTransfer.files[0]); }}
-      className={`flex min-h-[300px] cursor-pointer flex-col items-center justify-center gap-3 rounded-2xl border-2 border-dashed p-6 text-center transition-all duration-200 ${
+      className={`flex min-h-[180px] cursor-pointer sm:min-h-[300px] flex-col items-center justify-center gap-3 rounded-2xl border-2 border-dashed p-6 text-center transition-all duration-200 ${
         drag ? 'scale-[1.02] border-accent bg-accent/10' : 'border-ink/20 hover:border-accent/60 hover:bg-accent/[.03]'}`}>
       <span className={`grid size-14 place-items-center rounded-2xl bg-white shadow-soft transition-transform duration-300 ${drag ? '-translate-y-1 text-accent' : 'text-ink/60'}`}>
         <UploadCloud size={26} />

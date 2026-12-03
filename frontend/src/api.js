@@ -27,7 +27,11 @@ export async function getRemovedJobs() {
 }
 
 export async function deleteJob(jobId) {
-  return await request(`/jobs/${jobId}`, { method: 'DELETE' });
+  return await request(`/jobs/curated/${jobId}`, { method: 'DELETE' });
+}
+
+export async function markJobApplied(jobId) {
+  return await request(`/jobs/curated/${jobId}/applied`, { method: 'POST' });
 }
 
 export async function triggerSearch() {
@@ -42,6 +46,14 @@ export async function parseResume(file) {
   const form = new FormData();
   form.append('file', file);
   return (await request('/parse', { method: 'POST', body: form })).json();
+}
+
+export async function fetchJd(url) {
+  return (await request('/fetch-jd', json({ url }))).json();
+}
+
+export async function atsScan(resume, keywords) {
+  return (await request('/ats-scan', json({ resume, keywords }))).json();
 }
 
 export async function analyze(resume, jd) {

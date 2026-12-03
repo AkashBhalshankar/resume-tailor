@@ -1,10 +1,21 @@
 import React, { useState } from 'react';
-import { ExternalLink, ShieldCheck, Building2, MapPin, RefreshCw, XCircle } from 'lucide-react';
+import { ExternalLink, ShieldCheck, Building2, MapPin, RefreshCw, XCircle, CheckCircle2, Copy, Wand2 } from 'lucide-react';
+import { copyText } from '../lib/links';
 import { triggerSearch, getScoutStatus } from '../api';
 
-export default function JobList({ jobs, onRefresh, onRemove }) {
+function ago(iso) {
+  if (!iso) return null;
+  const mins = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60000));
+  if (Number.isNaN(mins)) return null;
+  if (mins < 60) return `${mins}m ago`;
+  if (mins < 1440) return `${Math.round(mins / 60)}h ago`;
+  return `${Math.round(mins / 1440)}d ago`;
+}
+
+export default function JobList({ jobs, onRefresh, onRemove, onApplied, onTailor }) {
   const [isSearching, setIsSearching] = useState(false);
   const [searchMessage, setSearchMessage] = useState('');
+  const [copiedId, setCopiedId] = useState(null);
 
   const handleTriggerScout = async () => {
     setIsSearching(true);
@@ -34,12 +45,12 @@ export default function JobList({ jobs, onRefresh, onRemove }) {
   };
 
   return (
-    <div className="flex flex-col h-full bg-[#FDFBF7] p-6 rounded-xl border border-[#E2E8F0] shadow-sm overflow-y-auto">
+    <div className="flex flex-col h-full bg-[#FDFBF7] p-3 sm:p-6 rounded-xl border border-[#E2E8F0] shadow-sm overflow-y-auto">
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-5 mb-5 border-b border-[#E2E8F0] gap-3">
         <div>
-          <div className="flex items-center gap-2">
-            <h2 className="text-xl font-bold text-slate-900">Curated AI Opportunities (India)</h2>
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 pr-12 sm:pr-0">
+            <h2 className="text-lg sm:text-xl font-bold text-slate-900">Curated AI Opportunities (India)</h2>
             <span className="px-2 py-0.5 bg-emerald-100 text-emerald-800 text-xs font-semibold rounded-full flex items-center gap-1 border border-emerald-200">
               <ShieldCheck className="w-3.5 h-3.5" /> 100% Verified
             </span>
@@ -76,7 +87,7 @@ export default function JobList({ jobs, onRefresh, onRemove }) {
             return (
               <div
                 key={job.id}
-                className="p-5 rounded-xl bg-white border border-[#E2E8F0] flex flex-col md:flex-row md:items-center justify-between gap-4 transition"
+                className="p-4 sm:p-5 rounded-xl bg-white border border-[#E2E8F0] flex flex-col md:flex-row md:items-center justify-between gap-4 transition"
               >
                 <div className="space-y-1.5">
                   <div className="flex items-center gap-2 flex-wrap">
@@ -93,7 +104,7 @@ export default function JobList({ jobs, onRefresh, onRemove }) {
 
                   <h3 className="text-base font-bold text-slate-900">{job.title}</h3>
 
-                  <div className="flex items-center gap-4 text-xs text-slate-500">
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500">
                     <span className="flex items-center gap-1 font-medium text-slate-700">
                       <Building2 className="w-3.5 h-3.5 text-slate-400" />
                       {job.company}
@@ -110,6 +121,15 @@ export default function JobList({ jobs, onRefresh, onRemove }) {
                     )}
                   </div>
 
+                  <div className="flex gap-3 text-[11px] text-slate-500">
+                    {ago(job.last_verified) && (
+                      <span className="flex items-center gap-1 text-emerald-700">
+                        <ShieldCheck className="w-3 h-3" /> Verified {ago(job.last_verified)}
+                      </span>
+                    )}
+                    {ago(job.published_at) && <span>Posted {ago(job.published_at)}</span>}
+                  </div>
+
                   <div className="flex flex-wrap gap-1.5 pt-1">
                     {(job.matched_skills ?? job.skills ?? []).map((skill) => (
                       <span
@@ -122,7 +142,7 @@ export default function JobList({ jobs, onRefresh, onRemove }) {
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="flex flex-wrap items-center gap-2 md:shrink-0">
                   <a
                     href={job.url}
                     target="_blank"
@@ -131,6 +151,31 @@ export default function JobList({ jobs, onRefresh, onRemove }) {
                   >
                     Open Job <ExternalLink className="w-3.5 h-3.5" />
                   </a>
+                  {onTailor && (
+                    <button
+                      onClick={() => onTailor(job)}
+                      title="Tailor your resume for this job"
+                      className="px-3 py-2.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-lg text-xs font-semibold flex items-center gap-1 transition cursor-pointer"
+                    >
+                      <Wand2 className="w-3.5 h-3.5" /> Tailor
+                    </button>
+                  )}
+                  <button
+                    onClick={async () => setCopiedId((await copyText(job.url)) ? job.id : null)}
+                    title="Copy the job link"
+                    className="px-3 py-2.5 bg-white hover:bg-slate-50 text-slate-600 rounded-lg border border-[#E2E8F0] text-xs font-semibold flex items-center gap-1 transition cursor-pointer"
+                  >
+                    <Copy className="w-3.5 h-3.5" /> {copiedId === job.id ? 'Copied' : 'Copy link'}
+                  </button>
+                  {onApplied && (
+                    <button
+                      onClick={() => onApplied(job)}
+                      title="Mark as applied and log to history"
+                      className="px-3 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-semibold flex items-center gap-1 transition cursor-pointer"
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5" /> Applied
+                    </button>
+                  )}
                   {onRemove && (
                     <button
                       onClick={() => onRemove(job.id)}

@@ -1,8 +1,8 @@
 from fastapi import APIRouter, File, HTTPException, Response, UploadFile
 
 from app import config, llm
-from app.schemas import AnalyzeIn, CoverIn, RenderIn, ShortenIn, RefineIn, RenderTextIn
-from app.services import pdf_builder, pdf_reader, tailor
+from app.schemas import AnalyzeIn, AtsScanIn, CoverIn, FetchJdIn, ParseJdIn, RenderIn, ShortenIn, RefineIn, RenderTextIn
+from app.services import ats_scan, jd_fetch, pdf_builder, pdf_reader, tailor
 
 router = APIRouter(prefix="/api")
 
@@ -15,6 +15,23 @@ async def parse(file: UploadFile = File(...)):
         raise HTTPException(413, f"PDF must be under {config.MAX_PDF_MB} MB.")
     text = pdf_reader.extract_text(data)
     return {"resume": await tailor.structure_resume(text)}
+
+
+@router.post("/fetch-jd")
+def fetch_jd(body: FetchJdIn):
+    return jd_fetch.fetch_job(body.url)
+
+
+@router.post("/parse-jd")
+async def parse_jd(body: ParseJdIn):
+    return await tailor.parse_jd(body.jd)
+
+
+@router.post("/ats-scan")
+def scan(body: AtsScanIn):
+    resume = body.resume.model_dump()
+    pdf, _, _ = pdf_builder.build_pdf(resume)
+    return ats_scan.scan_pdf(pdf, resume, [k.model_dump() for k in body.keywords])
 
 
 @router.post("/analyze")
@@ -42,8 +59,6 @@ async def shorten(body: ShortenIn):
 
 @router.post("/refine-note")
 async def refine_note(body: RefineIn):
-    # Log the received body to debug the 422 error
-    print(f"DEBUG: refine_note body: {body.model_dump()}")
     note = await tailor.refine_note(body.note, body.instructions, body.tone)
     return {"note": note}
 

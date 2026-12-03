@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
-import { FileText, Sparkles, X } from 'lucide-react';
+import { FileText, Link2, Loader2, Sparkles, X } from 'lucide-react';
 import { useApp } from '../store';
-import { analyze, parseJd, parseResume } from '../api';
+import { analyze, fetchJd, parseJd, parseResume } from '../api';
 import UploadZone from '../components/UploadZone';
 import LoadingOverlay from '../components/LoadingOverlay';
 import ActionBar from '../components/ActionBar';
@@ -11,6 +11,8 @@ const MIN_JD = 40;
 export default function UploadScreen() {
   const { file, setFile, jd, setJd, company, setCompany, role, setRole, begin, toast, profiles, profile, setProfile, deleteProfile } = useApp();
   const [phase, setPhase] = useState(-1);
+  const [link, setLink] = useState('');
+  const [fetching, setFetching] = useState(false);
   const ready = (file || profile) && jd.trim().length >= MIN_JD;
 
   useEffect(() => {
@@ -29,6 +31,22 @@ export default function UploadScreen() {
     return () => clearTimeout(timer);
   }, [jd, company, role, setCompany, setRole]);
 
+  const loadLink = async () => {
+    if (!link.trim()) return;
+    setFetching(true);
+    try {
+      const r = await fetchJd(link.trim());
+      setJd(r.jd);
+      if (r.company) setCompany(r.company);
+      if (r.role) setRole(r.role);
+      toast('Job details loaded from the link.', 'success');
+    } catch (e) {
+      toast(e.message, 'error');
+    } finally {
+      setFetching(false);
+    }
+  };
+
   const run = async () => {
     setPhase(profile ? 1 : 0);
     try {
@@ -36,6 +54,7 @@ export default function UploadScreen() {
       setPhase(1);
       const analysis = await analyze(resume, jd.trim());
       begin(resume, analysis);
+      if (analysis.jd_truncated) toast('Job description is very long. Only the first 8,000 characters were analyzed.', 'info');
     } catch (e) {
       toast(e.message, 'error');
     } finally {
@@ -45,13 +64,13 @@ export default function UploadScreen() {
 
   return (
     <>
-      <div className="mb-8 max-w-2xl">
-        <h1 className="text-3xl font-bold tracking-tight sm:text-4xl">Match your resume to the job</h1>
+      <div className="mb-5 max-w-2xl pr-12 sm:mb-8 sm:pr-0">
+        <h1 className="text-2xl font-bold tracking-tight sm:text-4xl">Match your resume to the job</h1>
         <p className="mt-2 text-ink/60">Upload your resume and paste the job description. You decide which changes go in.</p>
       </div>
 
       <div className="grid gap-6 lg:grid-cols-2">
-        <section className="card p-5">
+        <section className="card p-4 sm:p-5">
           <h2 className="mb-3 font-semibold">Your resume</h2>
           {profile ? (
             <div className="animate-pop flex min-h-[300px] flex-col items-center justify-center gap-3 rounded-2xl border border-accent/30 bg-accent/5 p-6 text-center">
@@ -77,10 +96,19 @@ export default function UploadScreen() {
           )}
         </section>
 
-        <section className="card flex flex-col p-5">
+        <section className="card flex flex-col p-4 sm:p-5">
           <label htmlFor="jd" className="mb-3 font-semibold">Job description</label>
-          <textarea id="jd" value={jd} onChange={(e) => setJd(e.target.value)} placeholder="Paste the full job description here…"
-            className="input min-h-[220px] flex-1 resize-none leading-relaxed" />
+          <form className="mb-3 flex gap-2" onSubmit={(e) => { e.preventDefault(); loadLink(); }}>
+            <div className="relative min-w-0 flex-1">
+              <Link2 size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink/40" />
+              <input className="input !pl-9" type="url" inputMode="url" value={link} onChange={(e) => setLink(e.target.value)} placeholder="Paste the job link" aria-label="Job link" />
+            </div>
+            <button type="submit" disabled={!link.trim() || fetching} className="btn-outline shrink-0">
+              {fetching ? <Loader2 size={16} className="animate-spin" /> : 'Fetch'}
+            </button>
+          </form>
+          <textarea id="jd" value={jd} onChange={(e) => setJd(e.target.value)} placeholder="…or paste the full job description here"
+            className="input min-h-[160px] flex-1 sm:min-h-[220px] resize-none leading-relaxed" />
           <p className={`mt-1.5 text-xs transition-colors ${jd && jd.trim().length < MIN_JD ? 'text-warn' : 'text-ink/45'}`}>
             {jd.trim().length < MIN_JD ? `Add a little more, at least ${MIN_JD} characters.` : `${jd.trim().length.toLocaleString()} characters`}
           </p>

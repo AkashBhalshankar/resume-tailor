@@ -22,8 +22,8 @@ PARSE_SYSTEM = """You convert raw resume text into JSON. Reply with ONLY a JSON 
 Rules: keep bullet wording exactly as written; merge lines wrapped by the PDF into one bullet; ignore page numbers;
 internships and jobs go in experience; put certifications in certifications, and achievements and leadership in leadership;
 use LINKS FOUND IN PDF for contact links (label like LinkedIn or GitHub); use "" for anything missing; never invent facts.
-Extract a short professional summary/profile if present, else generate a tight 3-4 line summary for an AI/LLM Engineer (~2 years experience) using ONLY facts from the resume. 
-The summary must state "~2 years of experience". Keep it concise, ATS-friendly, no buzzwords fluff."""
+Extract the professional summary/profile if present, else write a tight 3-4 line summary using ONLY facts from the resume.
+Never state a number of years of experience unless the resume text states it. Keep it concise, ATS-friendly, no buzzwords fluff."""
 
 
 ANALYZE_SYSTEM = """You are a meticulous resume coach and ATS expert. Compare the RESUME with the JOB DESCRIPTION.
@@ -63,6 +63,111 @@ Rules:
 - If a metric exists, preserve it. If it doesn't, add a placeholder [X]% if applicable.
 Reply with ONLY JSON: {"bullets": [str]} with exactly the same number of items in the same order."""
 
+# Equivalent spellings: a keyword counts as present if any variant is present.
+ALIAS_GROUPS = [
+    ["llm", "llms", "large language model", "large language models"],
+    ["rag", "retrieval augmented generation", "retrieval-augmented generation"],
+    ["nlp", "natural language processing"],
+    ["ml", "machine learning"],
+    ["genai", "generative ai", "gen ai"],
+    ["k8s", "kubernetes"],
+    ["js", "javascript"],
+    ["ts", "typescript"],
+    ["ci/cd", "cicd", "continuous integration"],
+    ["aws", "amazon web services"],
+    ["gcp", "google cloud", "google cloud platform"],
+    ["postgres", "postgresql"],
+    ["sklearn", "scikit-learn", "scikit learn"],
+]
+
+
+def _variants(term: str) -> list[str]:
+    t = term.strip().lower()
+    for group in ALIAS_GROUPS:
+        if t in group:
+            return group
+    return [t]
+
+
+def _resume_text(r: Resume) -> str:
+    parts = [r.summary, r.title]
+    for e in r.experience:
+        parts += [e.role, *e.bullets]
+    for p in r.projects:
+        parts += [p.name, p.tech, *p.bullets]
+    for g in r.skills:
+        parts += [g.category, *g.items]
+    for e in r.education:
+        parts += [e.degree, e.school]
+    parts += r.certifications + r.leadership
+    return "\n".join(x for x in parts if x).lower()
+
+
+def _has_term(text: str, term: str) -> bool:
+    return any(re.search(rf"(?<![a-z0-9]){re.escape(v)}(?![a-z0-9])", text) for v in _variants(term))
+
+
+def _coverage_score(keywords: list) -> int:
+    """Repeatable score: must-haves weigh 2, nice-to-haves weigh 1."""
+    total = sum(2 if k["tier"] == "must" else 1 for k in keywords)
+    if not total:
+        return 0
+    got = sum(2 if k["tier"] == "must" else 1 for k in keywords if k["matched"])
+    return round(100 * got / total)
+
+
+# Skills an applicant tracking system is likely to filter on. The AI list can miss some, so any of these found in the JD are added.
+SKILL_VOCAB = [
+    "python", "java", "javascript", "typescript", "c++", "rust", "sql", "nosql", "scala",
+    "pytorch", "tensorflow", "keras", "scikit-learn", "pandas", "numpy", "spark", "hadoop", "airflow", "kafka",
+    "llm", "rag", "nlp", "computer vision", "deep learning", "machine learning", "generative ai", "prompt engineering",
+    "langchain", "langgraph", "llamaindex", "hugging face", "transformers", "fine-tuning", "openai", "azure openai",
+    "vector database", "faiss", "pinecone", "chroma", "weaviate", "milvus", "qdrant", "embeddings",
+    "fastapi", "flask", "django", "node.js", "react", "next.js", "rest api", "graphql", "microservices",
+    "docker", "kubernetes", "terraform", "ci/cd", "git", "linux", "mlops", "llmops",
+    "aws", "azure", "gcp", "sagemaker", "databricks", "snowflake", "bigquery",
+    "postgresql", "mysql", "mongodb", "redis", "elasticsearch",
+    "agentic", "multi-agent", "mcp", "a/b testing",
+]
+
+
+def merge_vocab_keywords(jd: str, ai_keywords: list[dict], cap: int = 24) -> list[dict]:
+    """Add vocabulary skills found in the JD that the AI list missed. Repeated mentions count as must-have."""
+    low = jd.lower()
+    have = {v for k in ai_keywords for v in _variants(k["term"])}
+    merged = list(ai_keywords)
+    for term in SKILL_VOCAB:
+        if len(merged) >= cap:
+            break
+        variants = _variants(term)
+        if have.intersection(variants):
+            continue
+        hits = sum(len(re.findall(rf"(?<![a-z0-9]){re.escape(v)}(?![a-z0-9])", low)) for v in variants)
+        if hits:
+            merged.append({"term": term, "tier": "must" if hits >= 2 else "nice", "matched": False})
+            have.update(variants)
+    return merged
+
+
+MAX_BULLET_WORDS = 30
+WEAK_START = re.compile(r"^(responsible for|worked on|worked with|helped|assisted|involved in|duties included|tasked with|participated in)\b", re.I)
+JD_LIMIT = 8000
+
+
+def _check_suggestion(s, resume_text: str, existing: list[str]) -> bool:
+    """Drop bad suggestions; mark ones that rely on tools the resume never mentions as unverified."""
+    text = s.text.strip()
+    if s.kind != "skill":
+        if len(text.split()) > MAX_BULLET_WORDS or WEAK_START.match(text):
+            return False
+        if text.lower() in {b.strip().lower() for b in existing}:
+            return False
+    if any(not _has_term(resume_text, k) for k in s.keywords):
+        s.verified = False
+    s.needs_metric = s.needs_metric or bool(re.search(r"\[[^\]]+\]", text))
+    return True
+
+
 def _indexed_view(r: Resume) -> str:
     lines = []
     for i, e in enumerate(r.experience):
@@ -92,14 +197,21 @@ async def structure_resume(text: str) -> dict:
 
 
 async def analyze(resume: Resume, jd: str) -> dict:
-    user = f"RESUME (indexed):\n{_indexed_view(resume)}\n\nJOB DESCRIPTION:\n{jd[:8000]}"
+    user = f"RESUME (indexed):\n{_indexed_view(resume)}\n\nJOB DESCRIPTION:\n{jd[:JD_LIMIT]}"
     a = _validate(Analysis, await llm.ask_json(ANALYZE_SYSTEM, user, max_tokens=4000))
 
-    score = max(0, min(100, a.match_score))
+    text = _resume_text(resume)
+    keywords = merge_vocab_keywords(jd[:JD_LIMIT], [k.model_dump() for k in a.keywords])
+    for k in keywords:
+        k["matched"] = _has_term(text, k["term"])
+    score = _coverage_score(keywords)
     valid = []
     for s in a.suggestions:
         t = s.target
         if not s.text.strip():
+            continue
+        existing = [b for e in (*resume.experience, *resume.projects) for b in e.bullets]
+        if not _check_suggestion(s, text, existing):
             continue
         if t.section == "skills":
             if s.kind != "skill" or not 0 <= t.index < len(resume.skills):
@@ -123,7 +235,7 @@ async def analyze(resume: Resume, jd: str) -> dict:
         for s in valid:
             s.impact = max(1, round(s.impact * budget / total)) if budget > 0 else 0
 
-    return {"match_score": score, "summary": a.summary, "keywords": [k.model_dump() for k in a.keywords],
+    return {"match_score": score, "summary": a.summary, "keywords": keywords, "jd_truncated": len(jd) > JD_LIMIT,
             "suggestions": [s.model_dump() for s in valid]}
 
 
@@ -153,21 +265,20 @@ async def refine_note(note: str, instructions: str, tone: str) -> str:
     user = f"Tone: {tone}\nInstructions: {instructions}\n\nORIGINAL NOTE:\n{note}"
     return await llm.ask_text(REFINE_SYSTEM, user)
 
-from reportlab.lib.pagesizes import A4
-from reportlab.pdfgen import canvas
-
-
 def render_text_to_pdf(text: str) -> bytes:
+    """Wrapped, paginated, ATS-safe text PDF (shares the character cleanup used for resumes)."""
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.styles import ParagraphStyle
+    from reportlab.lib.units import inch
+    from reportlab.platypus import Paragraph, SimpleDocTemplate
+
+    from .pdf_builder import _t
+
     buf = BytesIO()
-    c = canvas.Canvas(buf, pagesize=A4)
-    width, height = A4
-    text_object = c.beginText(50, height - 50)
-    text_object.setFont("Helvetica", 12)
-    for line in text.split('\n'):
-        text_object.textLine(line)
-    c.drawText(text_object)
-    c.showPage()
-    c.save()
+    doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=inch, rightMargin=inch, topMargin=inch, bottomMargin=inch)
+    style = ParagraphStyle("note", fontName="Helvetica", fontSize=11, leading=15, spaceAfter=10)
+    paragraphs = re.split(r"\n\s*\n", text.strip())
+    doc.build([Paragraph("<br/>".join(_t(line) for line in p.split("\n")), style) for p in paragraphs])
     return buf.getvalue()
 
 PARSE_JD_SYSTEM = """You are a smart job description parser.
@@ -176,6 +287,33 @@ Reply with ONLY a compact, valid JSON object: {"company": "...", "role": "..."}
 Do not add any whitespace, newlines, or extra text.
 If a field cannot be found, use ""."""
 
+_NAME = r"([A-Z][\w&.\-]*(?:[ 	]+[A-Z][\w&.\-]*){0,3})"
+
+
+def guess_company_role(jd: str) -> dict:
+    """No-AI fallback: look for labelled fields and common phrasing."""
+    text = jd[:4000]
+    lines = [ln.strip(" \t-*#:|") for ln in text.splitlines() if ln.strip()]
+    role = company = ""
+    labelled = re.search(r"(?im)^\s*(?:job\s*title|role|position|title)\s*[:\-]\s*(.{3,80})$", text)
+    if labelled:
+        role = labelled.group(1).strip()
+    elif lines and len(lines[0]) <= 80 and not lines[0].endswith("."):
+        role = lines[0]
+    m = (re.search(r"(?im)^\s*company(?:\s*name)?\s*[:\-]\s*(.{2,60})$", text)
+         or re.search(rf"\b(?:[Jj]oin|[Aa]bout)\s+{_NAME}", text)
+         or re.search(rf"\b{_NAME}\s+is\s+(?:hiring|looking|seeking)", text)
+         or re.search(rf"\bat\s+{_NAME}", lines[0] if lines else ""))
+    if m:
+        company = m.group(1).strip(" .,-")
+    return {"company": company, "role": role}
+
+
 async def parse_jd(jd: str) -> dict:
-    data = await llm.ask_json(PARSE_JD_SYSTEM, f"JOB DESCRIPTION:\n{jd[:6000]}", max_tokens=2000)
-    return {"company": str(data.get("company", "")).strip(), "role": str(data.get("role", "")).strip()}
+    guess = guess_company_role(jd)
+    try:
+        data = await llm.ask_json(PARSE_JD_SYSTEM, f"JOB DESCRIPTION:\n{jd[:6000]}", max_tokens=2000)
+    except Exception:
+        return guess
+    return {"company": str(data.get("company", "")).strip() or guess["company"],
+            "role": str(data.get("role", "")).strip() or guess["role"]}

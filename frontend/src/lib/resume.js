@@ -1,3 +1,4 @@
+import { keywordCoverage } from './ats';
 export const hasPlaceholder = (t) => /\[[^\]]+\]/.test(t || '');
 export const slug = (s) => (s || '').trim().replace(/[^\w]+/g, '_').replace(/^_|_$/g, '');
 
@@ -44,14 +45,13 @@ export function revertSuggestion(resume, s, rec) {
   return r;
 }
 
-export function liveScore(analysis, applied) {
-  const gain = Object.values(applied).reduce((sum, a) => sum + (a.suggestion.impact || 0), 0);
-  return Math.min(100, analysis.match_score + gain);
+// Both are recomputed from the current resume, so edits and accepted suggestions are reflected exactly.
+export function liveScore(analysis, resume) {
+  return keywordCoverage(resume, analysis.keywords).score;
 }
 
-export function keywordState(analysis, applied) {
-  const covered = new Set(Object.values(applied).flatMap((a) => a.suggestion.keywords.map((k) => k.toLowerCase())));
-  return analysis.keywords.map((k) => ({ ...k, matched: k.matched || covered.has(k.term.toLowerCase()) }));
+export function keywordState(analysis, resume) {
+  return keywordCoverage(resume, analysis.keywords).keywords;
 }
 
 export function countPlaceholders(resume) {

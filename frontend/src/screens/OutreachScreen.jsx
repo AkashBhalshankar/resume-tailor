@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
-import { ArrowLeft, ClipboardList, Copy, Download, Wand2 } from 'lucide-react';
+import { ArrowLeft, Download, Wand2 } from 'lucide-react';
 import { useApp } from '../store';
 import { coverLetter, renderTextToPdf, refineNote, parseJd } from '../api';
 import OutreachForm from '../components/OutreachForm';
 import NoteEditor from '../components/NoteEditor';
 import ActionBar from '../components/ActionBar';
+import QuickLinks from '../components/QuickLinks';
 
 export default function OutreachScreen() {
   const { resume, jd, setJd, applied, company, setCompany, role, setRole, note, setNote, setScreen, toast } = useApp();
@@ -16,17 +17,6 @@ export default function OutreachScreen() {
     if (jd && (!company || !role)) autoFillFromJd();
   }, [jd]);
 
-  useEffect(() => {
-    if (note === '') generate();
-  }, [note]);
-
-  const [links] = useState({
-    linkedin: 'https://www.linkedin.com/in/akash-bhalshanakar',
-    github: 'https://github.com/AkashBhalshankar/AkashBhalshankar',
-    chikki: 'https://akashbhalshankar.com',
-    portfolio: 'https://portfolio.akashbhalshankar.com'
-  });
-  
   const autoFillFromJd = async () => {
     if (!jd) return toast('No JD available', 'error');
     setBusy(true);
@@ -48,6 +38,7 @@ export default function OutreachScreen() {
   };
 
   const generate = async () => {
+    if (!resume || !jd) return toast('Analyze a resume and job first to write a note.', 'error');
     setBusy(true);
     try {
       const highlights = Object.values(applied).filter((a) => a.suggestion.kind !== 'skill').map((a) => a.text);
@@ -85,12 +76,6 @@ Akash Bhalshankar
     }
   };
 
-  const copyLink = (label, url) => {
-    if (!url) return toast(`No ${label} link found`, 'error');
-    navigator.clipboard.writeText(url);
-    toast(`Copied ${label} link`, 'success');
-  };
-
   const downloadPDF = async () => {
     const res = await renderTextToPdf(note);
     const blob = await res.blob();
@@ -102,42 +87,35 @@ Akash Bhalshankar
   };
 
   useEffect(() => { 
-    if (!note && resume && jd) generate(); 
+    if (!note && resume && jd) generate();
   }, [resume, jd]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
     <>
-      <div className="mb-6">
-        <h1 className="text-2xl font-bold tracking-tight">Outreach note</h1>
-        <p className="mt-1 text-ink/60">A short message for the recruiter or hiring manager.</p>
+      <div className="mb-4 pr-12 sm:mb-6 sm:pr-0">
+        <h1 className="text-2xl font-bold tracking-tight">Outreach</h1>
+        <p className="mt-1 text-ink/60">Copy your links, or write a short note for the recruiter.</p>
       </div>
-      <div className="grid gap-6 lg:grid-cols-[400px_1fr]">
-        <OutreachForm onGenerate={generate} busy={busy}>
-          <div className="mt-4 space-y-3">
-            <label className="block font-bold">Quick Links</label>
-            {Object.entries(links).map(([label, url]) => (
-              <div key={label} className="flex items-center gap-2">
-                <input readOnly className="input w-full" value={url} placeholder={`Your ${label} URL`} />
-                <button onClick={() => copyLink(label, url)} className="btn-outline !p-2"><Copy size={16} /></button>
-              </div>
-            ))}
-          </div>
-        </OutreachForm>
-        
-        <div className="flex flex-col gap-6">
+      <div className="grid gap-4 sm:gap-6 lg:grid-cols-[400px_1fr]">
+        <div className="min-w-0 space-y-4 sm:space-y-6">
+          <QuickLinks toast={toast} />
+          <OutreachForm onGenerate={generate} busy={busy} disabled={!resume || !jd} />
+        </div>
+
+        <div className="flex min-w-0 flex-col gap-4 sm:gap-6">
           <NoteEditor note={note} setNote={setNote} busy={busy} onRegenerate={generate} />
-          <section className="card p-5">
+          <section className="card p-4 sm:p-5">
             <label className="mb-2 block font-bold">Customize with AI</label>
             <textarea value={instructions} onChange={(e) => setInstructions(e.target.value)} className="input w-full resize-none" rows={3} placeholder="e.g. Make it more energetic, emphasize my project X." />
-            <button onClick={handleRefine} disabled={refining || !instructions.trim()} className="btn-secondary mt-3 w-full"><Wand2 size={16} /> {refining ? 'Refining…' : 'Refine note'}</button>
+            <button onClick={handleRefine} disabled={refining || !instructions.trim() || !note} className="btn-outline mt-3 w-full"><Wand2 size={16} /> {refining ? 'Refining…' : 'Refine note'}</button>
           </section>
         </div>
       </div>
       <ActionBar
-        left={<button onClick={() => setScreen('download')} className="btn-ghost"><ArrowLeft size={16} /> Back</button>}
+        left={<button onClick={() => setScreen(resume ? 'download' : 'upload')} className="btn-ghost"><ArrowLeft size={16} /> Back</button>}
         right={
           <div className="flex gap-2">
-            <button onClick={downloadPDF} className="btn-outline"><Download size={16} /> Download PDF</button>
+            <button onClick={downloadPDF} disabled={!note} className="btn-outline"><Download size={16} /> Download PDF</button>
           </div>
         } />
     </>

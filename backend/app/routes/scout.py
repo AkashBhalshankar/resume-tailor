@@ -1,5 +1,6 @@
 import time
 import os
+from concurrent.futures import ThreadPoolExecutor
 import re
 import json
 import hashlib
@@ -143,6 +144,16 @@ FRESHNESS_DAYS = int(os.getenv("JOB_FRESHNESS_DAYS", "90"))
 MAX_EXP_YEARS = int(os.getenv("MAX_EXP_YEARS", "2"))
 MAX_SEARCH_QUERIES = int(os.getenv("MAX_SEARCH_QUERIES", str(len(SEARCH_QUERIES))))
 MAX_RESULTS_PER_QUERY = int(os.getenv("MAX_RESULTS_PER_QUERY", "30"))
+SEARCH_DELAY = float(os.getenv("SEARCH_DELAY", "1.0"))
+SCOUT_MAX_SECONDS = int(os.getenv("SCOUT_MAX_SECONDS", "240"))
+VERIFY_WORKERS = int(os.getenv("VERIFY_WORKERS", "8"))
+_SCOUT_STARTED = 0.0
+
+
+def _out_of_time() -> bool:
+    return bool(_SCOUT_STARTED) and time.monotonic() - _SCOUT_STARTED > SCOUT_MAX_SECONDS * 0.6
+
+
 SCOUT_STATE = {
     "status": "idle",
     "message": "No scout run has completed.",
@@ -198,10 +209,58 @@ def is_valid_deep_job_link(url: str) -> bool:
 
 
 def canonicalize_url(url: str) -> str:
-    """Remove tracking parameters while preserving the application URL."""
+    """One stable URL per posting: drop query/fragment, fold Keka apply links and /apply suffixes."""
     parts = urlsplit(url.strip())
-    query = [(key, value) for key, value in parse_qsl(parts.query) if not key.lower().startswith(("utm_", "trk", "ref"))]
-    return urlunsplit((parts.scheme.lower(), parts.netloc.lower(), parts.path.rstrip("/"), urlencode(query), ""))
+    host = parts.netloc.lower().split("@")[-1]
+    if host == "job-boards.greenhouse.io":
+        host = "boards.greenhouse.io"
+    path = parts.path.rstrip("/")
+    if host.endswith(".keka.com"):
+        path = path.replace("/careers/applyjob/", "/careers/jobdetails/")
+    elif host in ("jobs.lever.co", "jobs.ashbyhq.com") and path.endswith("/apply"):
+        path = path[: -len("/apply")]
+    return urlunsplit((parts.scheme.lower(), host, path, "", ""))
+
+
+def job_key(url: str) -> str:
+    """Stable posting identity: host + company + posting id, ignoring URL cosmetics."""
+    parts = urlsplit(canonicalize_url(url))
+    segs = [s for s in parts.path.split("/") if s]
+    if not segs:
+        return ""
+    return f"key:{parts.netloc}/{'/'.join(s.lower() for s in segs[-3:] if s not in ('jobs', 'j', 'careers'))}"
+
+
+def identity_key(job: Dict) -> str:
+    """Same company+title+city is the same posting even when the URL differs."""
+    return "id:" + "|".join(re.sub(r"\s+", " ", str(job.get(k, "")).strip().lower()) for k in ("company", "title", "location"))
+
+
+def normalize_saved(job: Dict) -> Dict:
+    """Repair jobs saved by older runs: canonical URL and real company name for Keka."""
+    url = job.get("url", "")
+    if url:
+        job["url"] = canonicalize_url(url)
+        host = urlsplit(job["url"]).netloc
+        if host.endswith(".keka.com") and str(job.get("company", "")).strip().lower() in ("", "careers"):
+            job["company"] = host.split(".")[0].title()
+        job["id"] = job.get("id") or f"job-{hashlib.sha256(job['url'].encode('utf-8')).hexdigest()[:16]}"
+    return job
+
+
+def removal_keys(job: Dict) -> set:
+    url = job.get("url", "")
+    keys = {job.get("id"), url, job.get("fingerprint"), job_fingerprint(job)}
+    if url:
+        keys.update({canonicalize_url(url), job_key(url)})
+    company = str(job.get("company", "")).strip().lower()
+    if company and company != "careers":
+        keys.add(identity_key(job))
+    return {k for k in keys if k}
+
+
+def is_removed(job: Dict, removed: set) -> bool:
+    return bool(removal_keys(job) & removed) or (job.get("url") and job_key(job["url"]) in removed)
 
 
 def job_fingerprint(job: Dict) -> str:
@@ -220,12 +279,10 @@ CLOSED_JOB_MESSAGES = [
     "this position has been filled",
     "position closed",
     "job closed",
-    "no longer available",
-    "expired",
-    "not found",
+    "this job has expired",
+    "job posting has expired",
     "page not found",
-    "404",
-    "410",
+    "this job is no longer available",
 ]
 
 def is_url_live(url: str, client: httpx.Client, timeout: float = 6.0) -> bool:
@@ -261,16 +318,21 @@ def search_ddg_jobs() -> List[str]:
     urls: List[str] = []
     try:
         ddgs = DDGS()
+        fails = 0
         for q in SEARCH_QUERIES[:MAX_SEARCH_QUERIES]:
+            if fails >= 3 or _out_of_time():
+                break
             try:
                 results = list(ddgs.text(q, max_results=MAX_RESULTS_PER_QUERY, safesearch="off", region="in-en"))
+                fails = 0
                 for r in results:
                     href = canonicalize_url(r.get("href", ""))
                     if is_valid_deep_job_link(href):
                         urls.append(href)
             except (DDGSException, OSError, RuntimeError, TypeError, ValueError) as exc:
+                fails += 1
                 print(f"[AIDLC SEARCH: DDG QUERY FAILED] {q}: {exc}")
-            time.sleep(5.0) # Increased delay
+            time.sleep(SEARCH_DELAY)
     except (DDGSException, OSError, RuntimeError, TypeError) as exc:
         print(f"[AIDLC SEARCH: DDG UNAVAILABLE] {exc}")
     discovered = list(dict.fromkeys(urls))
@@ -281,7 +343,10 @@ def search_ddg_jobs() -> List[str]:
 def search_bing_jobs(client: httpx.Client) -> List[str]:
     """Free HTML fallback for when DDG is unavailable or returns too few links."""
     urls: List[str] = []
+    fails = 0
     for query in SEARCH_QUERIES[:MAX_SEARCH_QUERIES]:
+        if fails >= 3 or _out_of_time():
+            break
         try:
             response = client.get(
                 "https://www.bing.com/search",
@@ -289,14 +354,16 @@ def search_bing_jobs(client: httpx.Client) -> List[str]:
                 timeout=8.0,
             )
             response.raise_for_status()
+            fails = 0
             soup = BeautifulSoup(response.text, "html.parser")
             for anchor in soup.select("li.b_algo h2 a[href]"):
                 href = canonicalize_url(anchor["href"])
                 if is_valid_deep_job_link(href):
                     urls.append(href)
         except (httpx.HTTPError, ValueError) as exc:
+            fails += 1
             print(f"[AIDLC SEARCH: BING QUERY FAILED] {query}: {exc}")
-        time.sleep(1.0)
+        time.sleep(SEARCH_DELAY)
     discovered = list(dict.fromkeys(urls))
     SCOUT_STATE.update(message=f"Search fallback complete: {len(discovered)} ATS postings found.", discovered=len(discovered))
     return discovered
@@ -312,7 +379,10 @@ def search_google_jobs(client: httpx.Client) -> List[str]:
     ]
     ats_sites = "site:boards.greenhouse.io OR site:jobs.ashbyhq.com OR site:apply.workable.com OR site:jobs.lever.co"
     roles = '"AI Engineer" OR "Machine Learning Engineer" OR "Generative AI" OR "LLM Engineer" OR "AI Developer"'
+    fails = 0
     for location in locations:
+        if fails >= 2 or _out_of_time():
+            break
         query = (
             f"({ats_sites}) ({roles}) {location} India "
             '-intern -internship -trainee -apprentice -remote'
@@ -325,6 +395,7 @@ def search_google_jobs(client: httpx.Client) -> List[str]:
                 timeout=8.0,
             )
             response.raise_for_status()
+            fails = 0
             soup = BeautifulSoup(response.text, "html.parser")
             for anchor in soup.select("a[href]"):
                 href = anchor.get("href", "")
@@ -334,8 +405,9 @@ def search_google_jobs(client: httpx.Client) -> List[str]:
                 if is_valid_deep_job_link(href):
                     urls.append(href)
         except (httpx.HTTPError, ValueError) as exc:
+            fails += 1
             print(f"[AIDLC SEARCH: GOOGLE QUERY FAILED] {query}: {exc}")
-        time.sleep(5.0) # Increased delay
+        time.sleep(SEARCH_DELAY)
     discovered = list(dict.fromkeys(urls))
     return discovered
 
@@ -364,12 +436,21 @@ def search_firecrawl_jobs() -> List[str]:
 
 
 def search_all_sources(client: httpx.Client) -> List[str]:
-    ddg_urls = search_ddg_jobs()
-    google_urls = search_google_jobs(client)
-    bing_urls = search_bing_jobs(client) if len(ddg_urls) + len(google_urls) < 50 else []
-    rss_urls = search_rss_jobs(client)
-    firecrawl_urls = search_firecrawl_jobs()
-    discovered = list(dict.fromkeys(ddg_urls + google_urls + bing_urls + rss_urls + firecrawl_urls))
+    """Run all sources at once; the slowest one now sets the pace instead of their sum."""
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        futures = [
+            pool.submit(search_ddg_jobs),
+            pool.submit(search_google_jobs, client),
+            pool.submit(search_bing_jobs, client),
+            pool.submit(search_rss_jobs, client),
+        ]
+        results = []
+        for future in futures:
+            try:
+                results.extend(future.result())
+            except Exception as exc:  # one broken source must not kill the run
+                print(f"[AIDLC SEARCH: SOURCE FAILED] {exc}")
+    discovered = list(dict.fromkeys(canonicalize_url(u) for u in results))
     SCOUT_STATE.update(message=f"Discovery complete: validating {len(discovered)} ATS postings.", discovered=len(discovered))
     return discovered
 
@@ -571,7 +652,12 @@ def extract_and_validate_posting(url: str, client: httpx.Client) -> Dict:
                 elif soup.title:
                     title = soup.title.get_text().split(" - ")[0].split(" | ")[0].strip()
                 text = soup.get_text(separator=" ")
-                company_name = url.replace("https://", "").split("/")[1].title()
+                host_name = urlsplit(url).netloc.lower()
+                path_parts = [p for p in urlsplit(url).path.split("/") if p]
+                if host_name.endswith(".keka.com"):
+                    company_name = host_name.split(".")[0].title()
+                else:
+                    company_name = (path_parts[0] if path_parts else host_name).replace("-", " ").title()
                 json_ld = soup.find("script", type="application/ld+json")
                 if json_ld:
                     try:
@@ -667,6 +753,7 @@ def extract_and_validate_posting(url: str, client: httpx.Client) -> Dict:
             "tailoring_blueprint": build_tailoring_blueprint(matched_skills[:3]),
             "published_at": published_at or None,
             "last_verified": datetime.now(timezone.utc).isoformat(),
+            "description": re.sub(r"\s+", " ", text).strip()[:6000],
         }
     except (httpx.HTTPError, ValueError, KeyError, IndexError, AttributeError, TypeError, json.JSONDecodeError) as exc:
         print(f"[AIDLC EXTRACT: FAILED] {url}: {exc}")
@@ -678,7 +765,11 @@ def _load_removed() -> set:
             removed = json.load(f)
         if not isinstance(removed, list):
             raise ValueError("Expected a JSON array.")
-        return set(item for item in removed if isinstance(item, str))
+        keys = set(item for item in removed if isinstance(item, str))
+        for item in list(keys):  # migrate legacy raw-URL entries to stable keys
+            if item.startswith("http"):
+                keys.update({canonicalize_url(item), job_key(item)})
+        return keys
     except FileNotFoundError:
         return set()
     except (OSError, json.JSONDecodeError, ValueError) as exc:
@@ -689,57 +780,95 @@ def _save_removed(removed: set):
     with open(REMOVED_FILE, "w", encoding="utf-8") as f:
         json.dump(sorted(removed), f, indent=2)
 
+def _verify_url(url: str, client: httpx.Client) -> Optional[Dict]:
+    """extract_and_validate_posting already fetches the page; a closed or dead page yields no job."""
+    try:
+        return extract_and_validate_posting(url, client)
+    except Exception as exc:
+        print(f"[AIDLC VERIFY: FAILED] {url}: {exc}")
+        return None
+
+
+def _still_live(job: Dict, client: httpx.Client) -> bool:
+    return is_url_live(job.get("url", ""), client)
+
+
 def run_full_deep_scout():
+    global _SCOUT_STARTED
+    _SCOUT_STARTED = time.monotonic()
     SCOUT_STATE.update(status="running", message="Searching allowed ATS providers.", discovered=0, verified=0)
     try:
-        with httpx.Client(headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}, follow_redirects=True) as client:
+        with httpx.Client(headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}, follow_redirects=True,
+                          limits=httpx.Limits(max_connections=VERIFY_WORKERS * 2)) as client:
             urls = search_all_sources(client)
-            SCOUT_STATE["discovered"] = len(urls)
             removed = _load_removed()
-            verified_jobs = []
-            seen_fingerprints = set()
+
+            saved_jobs = []
+            if os.path.exists(TARGET_FILE):
+                try:
+                    with open(TARGET_FILE, "r", encoding="utf-8") as f:
+                        saved_jobs = json.load(f)
+                except (OSError, json.JSONDecodeError) as exc:
+                    print(f"[AIDLC HISTORY: CURATED FILE UNREADABLE] {exc}")
+            saved_jobs = [normalize_saved(j) for j in saved_jobs]
+            saved_jobs = [j for j in saved_jobs if not is_removed(j, removed)]
+            known_keys = {job_key(j["url"]) for j in saved_jobs if j.get("url")}
+
+            # Skip anything removed/applied or already saved: no wasted fetches.
+            todo = []
             for url in urls:
                 url = canonicalize_url(url)
-                if url in removed:
+                key = job_key(url)
+                if url in removed or key in removed or key in known_keys:
                     continue
-                if not is_url_live(url, client):
-                    print(f"[AIDLC SKIP: DEAD LINK] {url}")
-                    continue
-                job = extract_and_validate_posting(url, client)
-                if job:
-                    fingerprint = job_fingerprint(job)
-                    if fingerprint in seen_fingerprints or fingerprint in removed:
+                known_keys.add(key)
+                todo.append(url)
+            SCOUT_STATE.update(message=f"Checking {len(todo)} new postings and {len(saved_jobs)} saved jobs.")
+
+            deadline = _SCOUT_STARTED + SCOUT_MAX_SECONDS
+            verified_jobs, seen = [], set()
+            with ThreadPoolExecutor(max_workers=VERIFY_WORKERS) as pool:
+                new_futures = [pool.submit(_verify_url, u, client) for u in todo]
+                live_futures = [(j, pool.submit(_still_live, j, client)) for j in saved_jobs]
+                for future in new_futures:
+                    remaining = max(1.0, deadline - time.monotonic())
+                    try:
+                        job = future.result(timeout=remaining)
+                    except Exception:
+                        future.cancel()
                         continue
-                    job["fingerprint"] = fingerprint
+                    if not job or is_removed(job, removed):
+                        continue
+                    ident = identity_key(job)
+                    if ident in seen:
+                        continue
+                    seen.add(ident)
+                    job["fingerprint"] = job_fingerprint(job)
                     verified_jobs.append(job)
-                    seen_fingerprints.add(fingerprint)
+                    SCOUT_STATE["verified"] = len(verified_jobs)
+                existing_jobs = []
+                for job, future in live_futures:
+                    try:
+                        alive = future.result(timeout=max(1.0, deadline - time.monotonic()))
+                    except Exception:
+                        alive = True  # slow check: keep the job rather than lose it
+                    if alive:
+                        job["last_verified"] = datetime.now(timezone.utc).isoformat()
+                        existing_jobs.append(job)
+                    else:
+                        print(f"[AIDLC DROP: SAVED JOB CLOSED] {job.get('url')}")
 
-        existing_jobs = []
-        if os.path.exists(TARGET_FILE):
-            try:
-                with open(TARGET_FILE, "r", encoding="utf-8") as f:
-                    existing_jobs = json.load(f)
-            except (OSError, json.JSONDecodeError) as exc:
-                print(f"[AIDLC HISTORY: CURATED FILE UNREADABLE] {exc}")
+        merged_by_identity = {}
+        for job in existing_jobs + verified_jobs:
+            if job.get("last_verified") and is_valid_deep_job_link(job.get("url", "")) and not is_removed(job, removed):
+                merged_by_identity[identity_key(job)] = job
 
-        candidates = existing_jobs + verified_jobs
-        merged_by_fingerprint = {}
-        for job in candidates:
-            fingerprint = job_fingerprint(job)
-            if (
-                job.get("last_verified")
-                and is_valid_deep_job_link(job.get("url", ""))
-                and fingerprint not in removed
-                and job.get("id") not in removed
-            ):
-                merged_by_fingerprint[fingerprint] = job
-
-        merged = sorted(merged_by_fingerprint.values(), key=lambda x: x["match_score"], reverse=True)[:50]
+        merged = sorted(merged_by_identity.values(), key=lambda x: x["match_score"], reverse=True)[:50]
         with open(TARGET_FILE, "w", encoding="utf-8") as f:
             json.dump(merged, f, indent=2)
         SCOUT_STATE.update(
             status="completed",
-            message=f"Completed: {len(merged)} active ATS jobs verified.",
+            message=f"Completed in {int(time.monotonic() - _SCOUT_STARTED)}s: {len(merged)} active jobs, {len(verified_jobs)} new.",
             verified=len(merged),
         )
     except (OSError, httpx.HTTPError, RuntimeError, ValueError) as exc:
@@ -756,8 +885,7 @@ async def get_curated_jobs():
                     job for job in json.load(f)
                     if job.get("last_verified")
                     and is_valid_deep_job_link(job.get("url", ""))
-                    and job.get("fingerprint") not in removed
-                    and job.get("id") not in removed
+                    and not is_removed(job, removed)
                 ]
 
             except (OSError, json.JSONDecodeError):
@@ -794,10 +922,7 @@ async def remove_job(job_id: str):
             jobs = []
         removed_job = next((job for job in jobs if job.get("id") == job_id), None)
         if removed_job:
-            removed.update(value for value in (
-                removed_job.get("url"),
-                removed_job.get("fingerprint") or job_fingerprint(removed_job),
-            ) if value)
+            removed.update(removal_keys(removed_job))
         jobs = [j for j in jobs if j.get("id") != job_id]
         with open(TARGET_FILE, "w", encoding="utf-8") as f:
             json.dump(jobs, f, indent=2)
@@ -816,11 +941,7 @@ async def mark_job_applied(job_id: str):
     if not applied_job:
         return {"status": "not_found", "job_id": job_id}
     removed = _load_removed()
-    removed.update(value for value in (
-        job_id,
-        applied_job.get("url"),
-        applied_job.get("fingerprint") or job_fingerprint(applied_job),
-    ) if value)
+    removed.update(removal_keys(applied_job))
     _save_removed(removed)
     with open(TARGET_FILE, "w", encoding="utf-8") as f:
         json.dump([job for job in jobs if job.get("id") != job_id], f, indent=2)

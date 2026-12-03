@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
-import { AlertTriangle, ArrowLeft, Check, Download, Mail } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, Check, Download, Mail, Share2 } from 'lucide-react';
 import { useApp } from '../store';
 import { renderPdf } from '../api';
 import { countPlaceholders, liveScore, slug } from '../lib/resume';
 import ScoreRing from '../components/ScoreRing';
 import Skeleton from '../components/Skeleton';
 import AtsPanel from '../components/AtsPanel';
+import PdfScan from '../components/PdfScan';
 import ActionBar from '../components/ActionBar';
 
 function Stat({ ok, children }) {
@@ -33,14 +34,29 @@ export default function DownloadScreen() {
     return () => { dead = true; if (url) URL.revokeObjectURL(url); };
   }, [resume, attempt]);
 
-  const score = liveScore(analysis, applied);
+  const score = liveScore(analysis, resume);
   const left = countPlaceholders(resume);
   const count = Object.keys(applied).length;
+
+  const fileName = `${slug(resume.name) || 'Resume'}_Resume${company ? `_${slug(company)}` : ''}.pdf`;
+  const canShare = typeof navigator !== 'undefined' && !!navigator.canShare && navigator.canShare({ files: [new File([], 'x.pdf', { type: 'application/pdf' })] });
+
+  const share = async () => {
+    try {
+      await navigator.share({ files: [new File([pdf.blob], fileName, { type: 'application/pdf' })], title: fileName });
+    } catch (e) {
+      if (e?.name === 'AbortError') return;
+      return toast('Sharing failed. Use Download instead.', 'error');
+    }
+    await recordHistory(score);
+    setSaved(true);
+    toast('Shared and saved to your history', 'success');
+  };
 
   const download = async () => {
     const a = document.createElement('a');
     a.href = pdf.url;
-    a.download = `${slug(resume.name) || 'Resume'}_Resume${company ? `_${slug(company)}` : ''}.pdf`;
+    a.download = fileName;
     a.click();
     await recordHistory(score);
     setSaved(true);
@@ -71,18 +87,25 @@ export default function DownloadScreen() {
           </div>
           <ul className="card space-y-3 p-5">
             {pdf && <Stat ok={pdf.pages === 1}>{pdf.pages === 1 ? 'Fits on one page' : `Runs to ${pdf.pages} pages. Remove a few bullets in the review step.`}</Stat>}
-            <Stat ok={left === 0}>{left === 0 ? 'No placeholders left' : `${left} bullet${left === 1 ? '' : 's'} still contain [placeholders]`}</Stat>
+            <Stat ok={left === 0}>
+              {left === 0 ? 'No placeholders left' : (
+                <>{left} bullet{left === 1 ? '' : 's'} still contain [placeholders]. <button onClick={() => setScreen('edit')} className="font-semibold text-accent underline">Fill them in</button></>
+              )}
+            </Stat>
             <Stat ok>Plain text layout that applicant systems can read</Stat>
           </ul>
+          <PdfScan />
           <AtsPanel pages={pdf ? pdf.pages : null} />
         </aside>
       </div>
 
       <ActionBar
-        left={<button onClick={() => setScreen('edit')} className="btn-ghost"><ArrowLeft size={16} /> Back to edit</button>}
+        hint={left > 0 ? `Fill in ${left} [placeholder${left === 1 ? '' : 's'}] to download` : undefined}
+        left={<button onClick={() => setScreen('edit')} className="btn-ghost"><ArrowLeft size={16} /> Back</button>}
         right={<>
-          <button onClick={() => setScreen('outreach')} className="btn-outline"><Mail size={16} /> Write outreach note</button>
-          <button onClick={download} disabled={!pdf} className="btn-primary">
+          <button onClick={() => setScreen('outreach')} className="btn-outline"><Mail size={16} /><span className="hidden sm:inline"> Outreach</span></button>
+          {canShare && <button onClick={share} disabled={!pdf || left > 0} className="btn-outline" aria-label="Share PDF"><Share2 size={16} /><span className="hidden sm:inline"> Share</span></button>}
+          <button onClick={download} disabled={!pdf || left > 0} title={left > 0 ? 'Fill in the [placeholders] first' : undefined} className="btn-primary">
             {saved ? <Check size={16} className="animate-pop" /> : <Download size={16} />} {saved ? 'Download again' : 'Download PDF'}
           </button>
         </>} />

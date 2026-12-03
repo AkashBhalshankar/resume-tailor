@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Check, Pencil, ShieldAlert, ShieldCheck, Undo2, X } from 'lucide-react';
 import Placeholder from './Placeholder';
 import { hasPlaceholder } from '../lib/resume';
@@ -10,11 +10,37 @@ export default function SuggestionCard({ s, applied, index, onAccept, onTweak, o
   const leave = (fn) => { setLeaving(true); setTimeout(fn, 280); };
   const needsInput = s.needs_metric && hasPlaceholder(s.text);
 
+  // Touch swipe: right adds (or opens the number form), left dismisses. Vertical scrolling is left alone.
+  const [dx, setDx] = useState(0);
+  const touch = useRef(null);
+  const dxRef = useRef(0);
+  const move = (v) => { dxRef.current = v; setDx(v); };
+  const SWIPE = 90;
+  const onTouchStart = (e) => { touch.current = { x: e.touches[0].clientX, y: e.touches[0].clientY, lock: null }; };
+  const onTouchMove = (e) => {
+    const t = touch.current;
+    if (!t || t.lock === 'y') return;
+    const mx = e.touches[0].clientX - t.x, my = e.touches[0].clientY - t.y;
+    if (!t.lock) {
+      if (Math.abs(my) > 8 && Math.abs(my) > Math.abs(mx)) { t.lock = 'y'; return; }
+      if (Math.abs(mx) > 8) t.lock = 'x';
+    }
+    if (t.lock === 'x') move(Math.max(-140, Math.min(140, mx)));
+  };
+  const onTouchEnd = () => {
+    const moved = dxRef.current;
+    touch.current = null;
+    move(0);
+    if (moved > SWIPE) (needsInput ? onTweak() : leave(onAccept));
+    else if (moved < -SWIPE) leave(onDiscard);
+  };
+  const swipeProps = applied ? {} : { onTouchStart, onTouchMove, onTouchEnd, onTouchCancel: () => { touch.current = null; move(0); } };
+
   return (
     <div className={`grid transition-[grid-template-rows,opacity] duration-300 ease-out ${leaving ? 'grid-rows-[0fr] opacity-0' : 'grid-rows-[1fr] opacity-100'}`}>
       <div className="overflow-hidden">
-        <article className={`card animate-fade-up mb-3 p-4 transition-colors ${applied ? 'border-ok/30 bg-ok/[.03]' : 'hover:border-accent/30'}`}
-          style={{ animationDelay: `${Math.min(index, 6) * 50}ms` }}>
+        <article {...swipeProps} className={`card animate-fade-up mb-3 p-4 ${dx ? '' : 'transition-[colors,transform]'} ${applied ? 'border-ok/30 bg-ok/[.03]' : dx > 20 ? 'border-ok/50 bg-ok/10' : dx < -20 ? 'border-bad/50 bg-bad/10' : 'hover:border-accent/30'}`}
+          style={{ animationDelay: `${Math.min(index, 6) * 50}ms`, transform: dx ? `translateX(${dx}px)` : undefined, touchAction: 'pan-y' }}>
           <div className="mb-2.5 flex flex-wrap items-center gap-2 text-xs">
             <span className="rounded-md bg-accent/10 px-2 py-1 font-semibold text-accent">{KIND[s.kind]}</span>
             {s.verified

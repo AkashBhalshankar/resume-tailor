@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ArrowLeft, BookmarkPlus, PartyPopper } from 'lucide-react';
+import { ArrowLeft, BookmarkPlus, CheckCheck, PartyPopper } from 'lucide-react';
 import { useApp } from '../store';
 import { keywordState, liveScore } from '../lib/resume';
 import ScoreRing from '../components/ScoreRing';
@@ -11,25 +11,30 @@ import ActionBar from '../components/ActionBar';
 import AtsPanel from '../components/AtsPanel';
 
 export default function ReviewScreen() {
-  const { resume, analysis, applied, discarded, accept, undo, discard, setScreen, saveProfile } = useApp();
+  const { resume, analysis, applied, discarded, accept, acceptAll, undo, discard, setScreen, saveProfile, toast } = useApp();
   const [naming, setNaming] = useState(false);
   const [profileName, setProfileName] = useState('');
   const [tab, setTab] = useState('todo');
   const [editing, setEditing] = useState(null);
 
-  const score = liveScore(analysis, applied);
-  const keywords = keywordState(analysis, applied);
+  const score = liveScore(analysis, resume);
+  const keywords = keywordState(analysis, resume);
   const todo = analysis.suggestions.filter((s) => !applied[s.id] && !discarded.includes(s.id));
   const done = analysis.suggestions.filter((s) => applied[s.id]);
   const list = tab === 'todo' ? todo : done;
   const hotTexts = new Set(Object.values(applied).map((a) => a.text));
+
+  const addAll = () => {
+    const { added, skipped } = acceptAll(todo);
+    toast(skipped ? `Added ${added}. ${skipped} need your numbers first.` : `Added ${added} suggestion${added === 1 ? '' : 's'}.`, 'success');
+  };
 
   const tabs = [['todo', `To review (${todo.length})`], ['done', `Added (${done.length})`]];
 
   return (
     <>
       <div className="grid gap-6 lg:grid-cols-2">
-        <section className="card p-6 lg:sticky lg:top-24 lg:max-h-[calc(100vh-11rem)] lg:self-start lg:overflow-y-auto">
+        <section className="card order-2 p-4 sm:p-6 lg:order-1 lg:sticky lg:top-24 lg:max-h-[calc(100vh-11rem)] lg:self-start lg:overflow-y-auto">
           <div className="mb-3 flex items-start justify-between gap-3">
             <p className="text-xs text-ink/50">Click any line to edit it. Highlighted lines came from your accepted suggestions.</p>
             {naming ? (
@@ -44,7 +49,7 @@ export default function ReviewScreen() {
           <ResumePreview resume={resume} hotTexts={hotTexts} />
         </section>
 
-        <div className="space-y-5">
+        <div className="order-1 min-w-0 space-y-4 sm:space-y-5 lg:order-2">
           <section className="card flex items-center gap-5 p-5">
             <ScoreRing value={score} />
             <div className="min-w-0">
@@ -66,6 +71,12 @@ export default function ReviewScreen() {
                 <button key={k} onClick={() => setTab(k)} className={`flex-1 rounded-lg py-2 text-sm font-medium transition-all ${tab === k ? 'bg-white text-accent shadow' : 'text-ink/60 hover:text-ink'}`}>{label}</button>
               ))}
             </div>
+            {tab === 'todo' && todo.length > 0 && (
+              <div className="mb-3 flex items-center justify-between gap-3">
+                <p className="text-xs text-ink/50 sm:hidden">Swipe right to add, left to dismiss.</p>
+                <button onClick={addAll} className="btn-outline ml-auto !py-1.5 !text-xs"><CheckCheck size={14} /> Add all ({todo.length})</button>
+              </div>
+            )}
             {list.map((s, i) => (
               <SuggestionCard key={s.id} s={s} index={i} applied={!!applied[s.id]}
                 onAccept={() => accept(s, s.text)} onTweak={() => setEditing(s)} onDiscard={() => discard(s)} onUndo={() => undo(s)} />

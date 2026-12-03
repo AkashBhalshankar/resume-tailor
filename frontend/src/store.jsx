@@ -1,39 +1,78 @@
-import { createContext, useCallback, useContext, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { parseJd } from './api';
-import { applySuggestion, revertSuggestion } from './lib/resume';
+import { applySuggestion, hasPlaceholder, revertSuggestion } from './lib/resume';
 import { FIXES, runAts } from './lib/ats';
 import * as H from './lib/history';
 import * as P from './lib/profiles';
+
+const SESSION_KEY = 'resume_tailor_session_v1';
+const LAST_PROFILE_KEY = 'resume_tailor_last_profile_v1';
+
+function loadSession() {
+  try {
+    const s = JSON.parse(localStorage.getItem(SESSION_KEY));
+    return s && s.resume && s.analysis ? s : null;
+  } catch { return null; }
+}
 
 const Ctx = createContext(null);
 export const useApp = () => useContext(Ctx);
 
 export function AppProvider({ children }) {
-  const [screen, setScreen] = useState('upload');
+  const restored = useRef(loadSession()).current;
+  const [screen, setScreen] = useState(restored?.screen || 'upload');
   const [file, setFile] = useState(null);
-  const [jd, setJd] = useState('');
-  const [company, setCompany] = useState('');
-  const [role, setRole] = useState('');
-  const [resume, setResume] = useState(null);
-  const [analysis, setAnalysis] = useState(null);
-  const [applied, setApplied] = useState({});
-  const [discarded, setDiscarded] = useState([]);
-  const [note, setNote] = useState('');
-  const [savedId, setSavedId] = useState(null);
+  const [jd, setJd] = useState(restored?.jd || '');
+  const [company, setCompany] = useState(restored?.company || '');
+  const [role, setRole] = useState(restored?.role || '');
+  const [resume, setResume] = useState(restored?.resume || null);
+  const [analysis, setAnalysis] = useState(restored?.analysis || null);
+  const [applied, setApplied] = useState(restored?.applied || {});
+  const [discarded, setDiscarded] = useState(restored?.discarded || []);
+  const [note, setNote] = useState(restored?.note || '');
+  const [savedId, setSavedId] = useState(restored?.savedId || null);
   const [history, setHistory] = useState(H.loadHistory);
   const [toasts, setToasts] = useState([]);
-  const [base, setBase] = useState(null);
-  const [atsBefore, setAtsBefore] = useState(0);
+  const [base, setBase] = useState(restored?.base || null);
+  const [atsBefore, setAtsBefore] = useState(restored?.atsBefore || 0);
   const [profiles, setProfiles] = useState(P.loadProfiles);
-  const [profile, setProfile] = useState(null);
+  const [profile, setProfileState] = useState(() => {
+    const id = localStorage.getItem(LAST_PROFILE_KEY);
+    return restored ? null : P.loadProfiles().find((p) => p.id === id) || null;
+  });
+  const setProfile = (p) => {
+    setProfileState(p);
+    try { p ? localStorage.setItem(LAST_PROFILE_KEY, p.id) : localStorage.removeItem(LAST_PROFILE_KEY); } catch { /* storage blocked */ }
+  };
   const toast = useCallback((msg, type = 'info') => {
     const id = crypto.randomUUID();
     setToasts((t) => [...t, { id, msg, type }]);
     setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 3800);
   }, []);
 
+  useEffect(() => {
+    if (restored) toast('Restored your last session.', 'success');
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Keep the work in progress so a refresh or a closed phone tab does not lose it.
+  useEffect(() => {
+    try {
+      if (!resume || !analysis) return localStorage.removeItem(SESSION_KEY);
+      localStorage.setItem(SESSION_KEY, JSON.stringify({ screen, jd, company, role, resume, analysis, applied, discarded, note, savedId, base, atsBefore }));
+    } catch { /* storage full or blocked */ }
+  }, [screen, jd, company, role, resume, analysis, applied, discarded, note, savedId, base, atsBefore]);
+
+  // Warn before leaving with accepted changes that were never downloaded or saved to history.
+  const unsaved = !savedId && Object.keys(applied).length > 0;
+  useEffect(() => {
+    if (!unsaved) return undefined;
+    const warn = (e) => { e.preventDefault(); e.returnValue = ''; };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [unsaved]);
+
   const begin = (r, a) => {
-    setResume(r); setBase(r); setAnalysis(a); setAtsBefore(runAts(r, { keywords: a.keywords, jd }).score); setApplied({}); setDiscarded([]); setNote(''); setSavedId(null);
+    setResume(r); setBase(r); setAnalysis(a); setAtsBefore(runAts(r, { keywords: a.keywords, jd, role }).score); setApplied({}); setDiscarded([]); setNote(''); setSavedId(null);
     setScreen('review');
   };
 
@@ -50,6 +89,22 @@ export function AppProvider({ children }) {
     setApplied(({ [s.id]: _gone, ...rest }) => rest);
   };
   const discard = (s) => setDiscarded((d) => [...d, s.id]);
+  // Applies every suggestion that needs no extra input. Returns { added, skipped }.
+  const acceptAll = (list) => {
+    let cur = resume;
+    const records = {};
+    let skipped = 0;
+    list.forEach((s) => {
+      if (s.needs_metric && hasPlaceholder(s.text)) { skipped += 1; return; }
+      const res = applySuggestion(cur, s, s.text);
+      if (!res) { skipped += 1; return; }
+      cur = res.resume;
+      records[s.id] = { text: s.text, prev: res.prev, suggestion: s };
+    });
+    setResume(cur);
+    setApplied((a) => ({ ...a, ...records }));
+    return { added: Object.keys(records).length, skipped };
+  };
 
   const editBullet = (section, i, bi, text) =>
     setResume((r) => { const c = structuredClone(r); c[section][i].bullets[bi] = text; return c; });
@@ -125,14 +180,23 @@ export function AppProvider({ children }) {
 
   const startOver = () => {
     setFile(null); setJd(''); setCompany(''); setRole(''); setResume(null); setAnalysis(null);
-    setApplied({}); setDiscarded([]); setNote(''); setSavedId(null); setProfile(null); setBase(null); setScreen('upload');
+    setApplied({}); setDiscarded([]); setNote(''); setSavedId(null); setProfileState(null); setBase(null); setScreen('upload');
+  };
+
+  // Begins a fresh tailoring for a job picked elsewhere (the Scout list). Keeps the remembered profile.
+  const startFromJob = (job) => {
+    setFile(null); setResume(null); setAnalysis(null); setApplied({}); setDiscarded([]); setNote(''); setSavedId(null); setBase(null);
+    setJd(job.jd || ''); setCompany(job.company || ''); setRole(job.role || '');
+    const id = localStorage.getItem(LAST_PROFILE_KEY);
+    setProfileState(profiles.find((p) => p.id === id) || null);
+    setScreen('upload');
   };
 
   const value = {
     screen, setScreen, file, setFile, jd, setJd, company, setCompany, role, setRole, resume, analysis, applied, discarded,
-    note, setNote, history, toasts, toast, begin, accept, undo, discard, editBullet, removeBullet, recordHistory, setStatus,
+    note, setNote, history, toasts, toast, begin, accept, acceptAll, undo, discard, editBullet, removeBullet, recordHistory, setStatus,
     deleteEntry, startOver, base, atsBefore, applyFix, patchBullets, profiles, profile, setProfile, saveProfile, deleteProfile,
-    addKeywordToSkills, addBullet, updateResume,
+    addKeywordToSkills, addBullet, updateResume, startFromJob, unsaved,
   };
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

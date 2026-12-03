@@ -10,11 +10,11 @@ const FIX_LABEL = { dates: 'Unify dates', bullets: 'Remove empty or repeated bul
 const ORDER = { fail: 0, warn: 1, pass: 2 };
 
 export default function AtsPanel({ pages = null }) {
-  const { resume, analysis, jd, atsBefore, applyFix, patchBullets, toast } = useApp();
+  const { resume, analysis, jd, role, atsBefore, applyFix, patchBullets, toast } = useApp();
   const [showPassed, setShowPassed] = useState(false);
   const [busy, setBusy] = useState(false);
 
-  const { score, checks } = runAts(resume, { keywords: analysis.keywords, jd, pages });
+  const { score, checks } = runAts(resume, { keywords: analysis.keywords, jd, pages, role });
   const open = checks.filter((c) => c.status !== 'pass').sort((a, b) => ORDER[a.status] - ORDER[b.status]);
   const passed = checks.filter((c) => c.status === 'pass');
   const delta = score - atsBefore;

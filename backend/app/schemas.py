@@ -126,6 +126,19 @@ class RefineIn(BaseModel):
     tone: Literal["formal", "friendly"] = "formal"
 
 
+class ParseJdIn(BaseModel):
+    jd: str = Field(min_length=1, max_length=20000)
+
+
+class AtsScanIn(BaseModel):
+    resume: Resume
+    keywords: list[Keyword] = []
+
+
+class FetchJdIn(BaseModel):
+    url: str = Field(min_length=8, max_length=2000)
+
+
 class RenderTextIn(BaseModel):
     text: str = Field(min_length=1)
 
