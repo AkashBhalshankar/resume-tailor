@@ -147,7 +147,7 @@ SEARCH_QUERIES = [
 ]
 
 
-FRESHNESS_DAYS = int(os.getenv("JOB_FRESHNESS_DAYS", "90"))
+FRESHNESS_DAYS = int(os.getenv("JOB_FRESHNESS_DAYS", "14"))
 MAX_EXP_YEARS = int(os.getenv("MAX_EXP_YEARS", "2"))
 MAX_SEARCH_QUERIES = int(os.getenv("MAX_SEARCH_QUERIES", str(len(SEARCH_QUERIES))))
 MAX_RESULTS_PER_QUERY = int(os.getenv("MAX_RESULTS_PER_QUERY", "30"))
@@ -211,6 +211,8 @@ def is_valid_deep_job_link(url: str) -> bool:
         return len(parts) >= 2 and parts[0] != "company"
     if host == "jobs.lever.co":
         return len(parts) == 2 and parts[0] not in {"search", "departments"}
+    if host == "jobs.smartrecruiters.com":
+        return len(parts) >= 2
     if host.endswith(".keka.com") and host != "keka.com":
         return len(parts) >= 2 and "careers" in parts
     return False
@@ -236,12 +238,24 @@ def job_key(url: str) -> str:
     segs = [s for s in parts.path.split("/") if s]
     if not segs:
         return ""
+    if parts.netloc == "jobs.smartrecruiters.com":  # id is the digits before the slug
+        segs = segs[:1] + [re.match(r"\d+", segs[-1]).group(0) if re.match(r"\d+", segs[-1]) else segs[-1]]
     return f"key:{parts.netloc}/{'/'.join(s.lower() for s in segs[-3:] if s not in ('jobs', 'j', 'careers'))}"
 
 
 def identity_key(job: Dict) -> str:
     """Same company+title+city is the same posting even when the URL differs."""
     return "id:" + "|".join(re.sub(r"\s+", " ", str(job.get(k, "")).strip().lower()) for k in ("company", "title", "location"))
+
+
+def _is_new(job: Dict, days: int = 2) -> bool:
+    try:
+        seen = datetime.fromisoformat(str(job.get("first_seen", "")).replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    if seen.tzinfo is None:
+        seen = seen.replace(tzinfo=timezone.utc)
+    return seen >= datetime.now(timezone.utc) - timedelta(days=days)
 
 
 def title_allowed(title: str) -> bool:
@@ -675,6 +689,7 @@ def build_job(title: str, text: str, url: str, ats_name: str, company_name: str,
         "tailoring_blueprint": build_tailoring_blueprint(matched_skills[:3]),
         "published_at": published_at or None,
         "last_verified": datetime.now(timezone.utc).isoformat(),
+        "first_seen": datetime.now(timezone.utc).isoformat(),
         "description": re.sub(r"\s+", " ", text).strip()[:6000],
     }
 
@@ -842,7 +857,7 @@ def run_full_deep_scout():
                 except (OSError, json.JSONDecodeError) as exc:
                     print(f"[AIDLC HISTORY: CURATED FILE UNREADABLE] {exc}")
             saved_jobs = [normalize_saved(j) for j in saved_jobs if title_allowed(j.get("title", ""))]
-            saved_jobs = [j for j in saved_jobs if not is_removed(j, removed)]
+            saved_jobs = [j for j in saved_jobs if not is_removed(j, removed) and is_recent_posting(j.get("published_at") or "")]
             known_keys = {job_key(j["url"]) for j in saved_jobs if j.get("url")}
 
             # Skip anything removed/applied or already saved: no wasted fetches.
@@ -918,7 +933,9 @@ def run_full_deep_scout():
             if job.get("last_verified") and is_valid_deep_job_link(job.get("url", "")) and not is_removed(job, removed):
                 merged_by_identity[identity_key(job)] = job
 
-        merged = sorted(merged_by_identity.values(), key=lambda x: x["match_score"], reverse=True)[:50]
+        for job in merged_by_identity.values():
+            job.setdefault("first_seen", job.get("published_at") or "")
+        merged = sorted(merged_by_identity.values(), key=lambda x: (_is_new(x), x["match_score"]), reverse=True)[:80]
         with open(TARGET_FILE, "w", encoding="utf-8") as f:
             json.dump(merged, f, indent=2)
         SCOUT_STATE.update(
@@ -941,6 +958,7 @@ async def get_curated_jobs():
                     if job.get("last_verified")
                     and is_valid_deep_job_link(job.get("url", ""))
                     and not is_removed(job, removed)
+                    and is_recent_posting(job.get("published_at") or "")
                 ]
 
             except (OSError, json.JSONDecodeError):

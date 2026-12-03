@@ -112,6 +112,21 @@ class ScoutTitleTests(unittest.TestCase):
             self.assertTrue(title_allowed(t), t)
 
 
+class ScoutFreshTests(unittest.TestCase):
+    def test_is_new_handles_naive_dates(self):
+        from datetime import datetime, timedelta, timezone
+        from app.routes.scout import _is_new
+        now = datetime.now(timezone.utc)
+        self.assertTrue(_is_new({"first_seen": now.isoformat()}))
+        self.assertTrue(_is_new({"first_seen": now.strftime("%Y-%m-%d")}))
+        self.assertFalse(_is_new({"first_seen": (now - timedelta(days=9)).strftime("%Y-%m-%d")}))
+        self.assertFalse(_is_new({"first_seen": ""}))
+
+    def test_smartrecruiters_job_key_ignores_slug(self):
+        from app.routes.scout import job_key
+        self.assertEqual(job_key("https://jobs.smartrecruiters.com/Acme/744000-ai-engineer"), job_key("https://jobs.smartrecruiters.com/Acme/744000"))
+
+
 class PdfTests(unittest.TestCase):
     def test_long_note_paginates(self):
         pdf = render_text_to_pdf("Hello world.\n\n" + ("long line " * 2000))

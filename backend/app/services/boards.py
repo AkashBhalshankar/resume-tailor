@@ -63,12 +63,12 @@ def save_companies(path: Path, data: Dict[str, List[str]]) -> None:
 
 
 def slug_from_url(url: str) -> Optional[tuple]:
-    m = re.match(r"https?://(boards\.greenhouse\.io|jobs\.lever\.co|jobs\.ashbyhq\.com|apply\.workable\.com)/([^/?#]+)", url)
+    m = re.match(r"https?://(boards\.greenhouse\.io|jobs\.lever\.co|jobs\.ashbyhq\.com|apply\.workable\.com|jobs\.smartrecruiters\.com)/([^/?#]+)", url)
     if not m:
         return None
     ats = {"boards.greenhouse.io": "greenhouse", "jobs.lever.co": "lever",
-           "jobs.ashbyhq.com": "ashby", "apply.workable.com": "workable"}[m.group(1)]
-    return ats, m.group(2).lower()
+           "jobs.ashbyhq.com": "ashby", "apply.workable.com": "workable", "jobs.smartrecruiters.com": "smartrecruiters"}[m.group(1)]
+    return ats, (m.group(2) if ats == "smartrecruiters" else m.group(2).lower())
 
 
 def _text(markup: str) -> str:
@@ -158,3 +158,50 @@ def poll_boards(companies: Dict[str, List[str]], client: httpx.Client, workers: 
     with ThreadPoolExecutor(max_workers=workers) as pool:
         results = list(pool.map(one, tasks))
     return [job for batch in results for job in batch]
+
+
+SENIOR_LEVELS = {"director", "executive", "mid_senior_level"}
+
+
+def smartrecruiters(slug: str, client: httpx.Client, max_age_days: int = 30, detail_cap: int = 40) -> List[Dict]:
+    """SmartRecruiters public API: filter by India server-side, skip senior levels, keep only recent postings."""
+    from datetime import timedelta
+    cutoff = datetime.now(timezone.utc) - timedelta(days=max_age_days)
+    listed, offset = [], 0
+    while offset < 300:
+        r = client.get(f"https://api.smartrecruiters.com/v1/companies/{slug}/postings",
+                       params={"country": "in", "limit": 100, "offset": offset}, timeout=10.0)
+        if r.status_code != 200:
+            break
+        batch = r.json().get("content", [])
+        listed += batch
+        if len(batch) < 100:
+            break
+        offset += 100
+    out = []
+    for p in listed:
+        loc = (p.get("location") or {}).get("fullLocation", "")
+        level = (p.get("experienceLevel") or {}).get("id", "")
+        if not (_relevant(p.get("name", ""), loc) and level not in SENIOR_LEVELS and not (p.get("location") or {}).get("remote")):
+            continue
+        released = p.get("releasedDate", "")
+        try:
+            if datetime.fromisoformat(released.replace("Z", "+00:00")) < cutoff:
+                continue
+        except ValueError:
+            pass
+        if len(out) >= detail_cap:
+            break
+        d = client.get(p["ref"], timeout=10.0)
+        if d.status_code != 200:
+            continue
+        sections = (d.json().get("jobAd") or {}).get("sections", {})
+        text = " ".join(_text(s.get("text", "")) for s in sections.values())
+        out.append({"title": p["name"], "text": f"{loc} {text}",
+                    "url": f"https://jobs.smartrecruiters.com/{slug}/{p['id']}", "ats": "SmartRecruiters",
+                    "company": (p.get("company") or {}).get("name") or slug, "published_at": released})
+    return out
+
+
+FETCHERS["smartrecruiters"] = smartrecruiters
+SEED_COMPANIES["smartrecruiters"] = ["BoschGroup", "Eurofins", "Experian", "Cars24", "Freshworks", "ServiceNow", "Sutherland"]

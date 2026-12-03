@@ -80,6 +80,17 @@ def _api_posting(client: httpx.Client, url: str) -> dict | None:
                     return {"role": d.get("title", ""), "company": co.replace("-", " ").title(),
                             "text": _clean(d.get("descriptionPlain") or _html_text(d.get("descriptionHtml", "")))}
             raise HTTPException(422, "That job is closed or the link is wrong.")
+    if host == "jobs.smartrecruiters.com" and len(segs) >= 2:
+        co, pid = segs[0], re.match(r"\d+", segs[1])
+        if pid:
+            res = client.get(f"https://api.smartrecruiters.com/v1/companies/{co}/postings/{pid.group(0)}")
+            if res.status_code == 200:
+                d = res.json()
+                sections = (d.get("jobAd") or {}).get("sections", {})
+                return {"role": d.get("name", ""), "company": (d.get("company") or {}).get("name", co),
+                        "text": _clean(" ".join(_html_text(x.get("text", "")) for x in sections.values()))}
+            if res.status_code in (404, 410):
+                raise HTTPException(422, "That job is closed or the link is wrong.")
     if host == "apply.workable.com" and len(segs) >= 3 and segs[1] == "j":
         co, code = segs[0], segs[2]
         res = client.get(f"https://apply.workable.com/api/v1/widget/accounts/{co}", params={"details": "true"})

@@ -91,6 +91,9 @@ export default function JobList({ jobs, onRefresh, onRemove, onApplied, onTailor
               >
                 <div className="space-y-1.5">
                   <div className="flex items-center gap-2 flex-wrap">
+                    {job.first_seen && Date.now() - new Date(job.first_seen).getTime() < 2 * 86400000 && (
+                      <span className="text-xs font-bold text-white bg-emerald-600 px-2 py-0.5 rounded">NEW</span>
+                    )}
                     <span className="text-xs font-bold text-blue-700 bg-blue-50 px-2.5 py-0.5 rounded border border-blue-100">
                       {(job.match_score ?? job.score ?? 0)}% Match
                     </span>
