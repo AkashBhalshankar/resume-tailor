@@ -11,7 +11,7 @@ export default function LoadingOverlay({ steps, current }) {
         <ul className="space-y-3.5">
           {steps.map((label, i) => (
             <li key={label} className={`flex items-center gap-3 text-sm transition-opacity ${i > current ? 'opacity-35' : ''}`}>
-              <span className={`grid size-6 place-items-center rounded-full border-2 border-line ${i < current ? 'animate-pop bg-hl text-[#1B1230]' : 'bg-surface text-accent'}`}>
+              <span className={`grid size-6 place-items-center rounded-full border-2 border-line ${i < current ? 'animate-pop bg-primary text-ptext' : 'bg-surface text-accent'}`}>
                 {i < current ? <Check size={13} /> : i === current ? <Loader2 size={14} className="animate-spin" /> : null}
               </span>
               <span className={i === current ? 'font-semibold' : ''}>{label}</span>

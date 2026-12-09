@@ -13,7 +13,7 @@ export function useTheme() {
   }, []);
   function apply(next) {
     document.documentElement.classList.toggle('dark', next);
-    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', next ? '#12101C' : '#F6F3FF');
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', next ? '#0E111A' : '#F6F7FB');
     setDark(next);
   }
   const toggle = () => {

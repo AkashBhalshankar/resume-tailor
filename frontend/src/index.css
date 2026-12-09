@@ -4,39 +4,39 @@
 
 @layer base {
   :root {
-    --paper: 246 243 255; --surface: 255 255 255; --ink: 27 18 48; --line: 27 18 48;
-    --primary: 124 92 255; --ptext: 255 255 255; --hl: 255 122 89; --accent: 104 72 240; --ok: 18 160 107; --bad: 229 54 95; --warn: 217 140 0;
+    --paper: 246 247 251; --surface: 255 255 255; --ink: 19 23 34; --line: 227 230 239; --muted: 107 114 133;
+    --primary: 59 107 255; --ptext: 255 255 255; --hl: 150 178 255; --accent: 45 90 235; --ok: 15 157 104; --bad: 217 45 90; --warn: 200 130 0;
+    --shadow: 0 1px 2px rgba(19,23,34,.04), 0 12px 28px -14px rgba(19,23,34,.14);
   }
   .dark {
-    --paper: 18 16 28; --surface: 29 26 43; --ink: 243 239 255; --line: 243 239 255;
-    --primary: 155 130 255; --ptext: 18 16 28; --hl: 255 143 115; --accent: 176 158 255; --ok: 74 222 128; --bad: 255 107 138; --warn: 255 190 60;
+    --paper: 14 17 26; --surface: 22 27 39; --ink: 238 241 248; --line: 35 43 60; --muted: 142 151 173;
+    --primary: 108 147 255; --ptext: 14 17 26; --hl: 108 147 255; --accent: 140 170 255; --ok: 74 222 128; --bad: 255 122 153; --warn: 255 190 60;
+    --shadow: none;
   }
   html { scroll-behavior: smooth; color-scheme: light; }
   html.dark { color-scheme: dark; }
   body { @apply bg-paper text-ink font-sans antialiased; overflow-x: clip; }
-  h1, h2 { font-family: 'Bricolage Grotesque', Inter, system-ui, sans-serif; letter-spacing: -0.02em; }
+  h1, h2 { font-family: Inter, system-ui, sans-serif; letter-spacing: -0.02em; }
   :focus-visible { @apply outline-none ring-2 ring-accent ring-offset-2 ring-offset-paper; }
-  ::selection { background: rgb(var(--hl)); color: #1B1230; }
+  ::selection { background: rgb(var(--primary) / .25); }
   .dark .bg-white { background-color: rgb(var(--surface)); }
   .dark .text-white.bg-accent { color: rgb(var(--ptext)); }
 }
 
 @layer components {
-  .card { @apply bg-surface rounded-2xl border-2 border-line shadow-sticker; }
-  .btn { @apply inline-flex items-center justify-center gap-2 rounded-xl border-2 border-line px-4 py-2.5 text-sm font-bold select-none min-h-11 disabled:opacity-40 disabled:pointer-events-none;
-    box-shadow: 3px 3px 0 0 rgb(var(--line)); transition: transform .18s cubic-bezier(.34,1.56,.64,1), box-shadow .18s cubic-bezier(.34,1.56,.64,1), background-color .15s, color .15s; }
-  .btn:hover { transform: translate(-1px, -1px); box-shadow: 4px 4px 0 0 rgb(var(--line)); }
-  .btn:active { transform: translate(3px, 3px); box-shadow: 0 0 0 0 rgb(var(--line)); }
-  .btn-primary { @apply btn bg-primary text-ptext; }
+  .card { @apply bg-surface rounded-2xl border border-line; box-shadow: var(--shadow); }
+  .btn { @apply inline-flex items-center justify-center gap-2 rounded-xl border border-line px-4 py-2.5 text-sm font-semibold select-none min-h-11 disabled:opacity-40 disabled:pointer-events-none;
+    transition: transform .18s cubic-bezier(.2,.7,.2,1), box-shadow .18s, background-color .15s, color .15s, border-color .15s; }
+  .btn:hover { transform: translateY(-1px); box-shadow: 0 6px 16px -8px rgb(var(--ink) / .25); }
+  .btn:active { transform: scale(.97); box-shadow: none; }
+  .btn-primary { @apply btn bg-primary border-primary text-ptext; }
   .btn-outline { @apply btn bg-surface text-ink hover:bg-ink/5; }
-  .btn-ghost { @apply btn border-transparent bg-transparent text-ink/80 hover:border-line hover:bg-surface; box-shadow: none; }
-  .btn-ghost:hover { box-shadow: 2px 2px 0 0 rgb(var(--line)); }
-  .btn-ghost:active { box-shadow: none; }
-  .input { @apply w-full rounded-xl border-2 border-line bg-surface px-3.5 py-2.5 text-sm text-ink outline-none transition placeholder:text-ink/40 focus:ring-4 focus:ring-primary/40; }
+  .btn-ghost { @apply btn border-transparent bg-transparent text-ink/70 hover:bg-ink/5; }
+  .btn-ghost:hover { box-shadow: none; transform: none; }
+  .input { @apply w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-ink outline-none transition placeholder:text-ink/40 focus:border-primary focus:ring-4 focus:ring-primary/20; }
   .shimmer { background: linear-gradient(90deg, rgb(var(--ink) / .05) 25%, rgb(var(--ink) / .12) 37%, rgb(var(--ink) / .05) 63%); background-size: 400% 100%; animation: shimmer 1.4s ease infinite; }
-  .marker { background: linear-gradient(transparent 58%, rgb(var(--hl)) 58% 92%, transparent 92%); padding: 0 .12em; margin: 0 -.12em; }
-  .dark .marker { color: #1B1230; background: linear-gradient(transparent 0, rgb(var(--hl)) 0); padding: 0 .25em; border-radius: 4px; }
-  .sticker { @apply border-2 border-line bg-surface shadow-sticker-sm; }
+  .marker { background: rgb(var(--primary) / .16); padding: 0 .25em; border-radius: 6px; }
+  .sticker { @apply border border-line bg-surface; box-shadow: var(--shadow); }
 }
 
 @keyframes fadeUp { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
@@ -63,7 +63,7 @@
 .animate-flip { animation: flip .55s cubic-bezier(.34,1.56,.64,1) both; }
 .animate-slide-fwd { animation: slideFwd .38s cubic-bezier(.2,.7,.2,1) both; }
 .animate-slide-back { animation: slideBack .38s cubic-bezier(.2,.7,.2,1) both; }
-.spark { position: absolute; left: 50%; top: 50%; width: 5px; height: 5px; border-radius: 50%; background: rgb(var(--hl)); border: 1px solid rgb(var(--ink)); pointer-events: none; animation: spark .6s ease-out both; }
+.spark { position: absolute; left: 50%; top: 50%; width: 5px; height: 5px; border-radius: 50%; background: rgb(var(--hl)); pointer-events: none; animation: spark .6s ease-out both; }
 .dots::after { content: ''; animation: dots 1.2s steps(1) infinite; }
 .animate-flash { animation: flash 1.1s ease-out both; }
 .animate-float-up { animation: floatUp 1.4s ease-out both; }

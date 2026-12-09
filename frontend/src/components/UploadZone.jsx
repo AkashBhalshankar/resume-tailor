@@ -18,7 +18,7 @@ export default function UploadZone({ file, onFile }) {
     return (
       <div className="animate-pop flex min-h-[180px] flex-col items-center justify-center gap-3 rounded-2xl border-2 border-line bg-primary/10 p-6 text-center sm:min-h-[300px]">
         <span className="sticker relative grid size-14 -rotate-3 place-items-center rounded-2xl bg-primary text-ptext"><FileText size={26} />
-          <span className="animate-pop absolute -right-2 -top-2 grid size-6 place-items-center rounded-full border-2 border-line bg-hl text-[#1B1230] [animation-delay:.25s]"><Check size={13} strokeWidth={3} /></span>
+          <span className="animate-pop absolute -right-2 -top-2 grid size-6 place-items-center rounded-full border-2 border-line bg-primary text-ptext [animation-delay:.25s]"><Check size={13} strokeWidth={3} /></span>
         </span>
         <div>
           <p className="max-w-[260px] truncate font-semibold">{file.name}</p>
