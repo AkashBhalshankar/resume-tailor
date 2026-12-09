@@ -5,6 +5,7 @@ import { FIXES, runAts } from './lib/ats';
 import * as H from './lib/history';
 import * as P from './lib/profiles';
 import { tap } from './lib/fx';
+import { sectionOrder } from './lib/sections';
 
 const SESSION_KEY = 'resume_tailor_session_v1';
 const LAST_PROFILE_KEY = 'resume_tailor_last_profile_v1';
@@ -181,6 +182,26 @@ export function AppProvider({ children }) {
     toast('Added "' + term + '" to Skills', 'success');
   };
 
+  // Puts the skills this job asks for first, inside each group and across groups. Same skills, new order.
+  const sortSkills = () => {
+    const terms = (analysis?.keywords || []).map((k) => String(k.term).toLowerCase());
+    const hit = (i) => terms.some((t) => String(i).toLowerCase() === t || String(i).toLowerCase().includes(t) || t.includes(String(i).toLowerCase()));
+    const before = resume.skills;
+    const sorted = before.map((g) => ({ ...g, items: [...g.items.filter(hit), ...g.items.filter((i) => !hit(i))] }))
+      .map((g, n) => ({ g, n, score: g.items.filter(hit).length }))
+      .sort((a, b) => b.score - a.score || a.n - b.n).map((x) => x.g);
+    if (JSON.stringify(sorted) === JSON.stringify(before)) return toast('Skills already lead with what this job asks for', 'info');
+    setResume((r) => ({ ...r, skills: sorted }));
+    const id = toast('Skills reordered for this job', 'success', { label: 'Undo', fn: () => { setResume((r) => ({ ...r, skills: before })); closeToast(id); } });
+  };
+  const toggleSection = (key) => updateResume((c) => { const h = new Set(c.hidden || []); h.has(key) ? h.delete(key) : h.add(key); c.hidden = [...h]; });
+  const moveSection = (key, dir) => updateResume((c) => {
+    const order = sectionOrder(c); const i = order.indexOf(key); const j = i + dir;
+    if (j < 0 || j >= order.length) return;
+    [order[i], order[j]] = [order[j], order[i]]; c.order = order;
+  });
+  const setDensity = (d) => updateResume((c) => { c.density = d; });
+
   const recordHistory = async (score) => {
     let parsed = {};
     if (jd.trim() && (!company.trim() || !role.trim())) {
@@ -205,6 +226,7 @@ export function AppProvider({ children }) {
     setSavedId(entry.id);
   };
   const setStatus = (id, status) => setHistory(H.patchEntry(id, { status }));
+  const markFollowedUp = (id) => setHistory(H.patchEntry(id, { followedUp: true }));
   const deleteEntry = (id) => setHistory(H.removeEntry(id));
 
   const startOver = () => {
@@ -224,8 +246,8 @@ export function AppProvider({ children }) {
   const value = {
     screen, setScreen, file, setFile, jd, setJd, company, setCompany, role, setRole, resume, analysis, applied, discarded,
     note, setNote, history, toasts, toast, closeToast, begin, accept, acceptAll, undo, discard, editBullet, removeBullet, recordHistory, setStatus,
-    deleteEntry, startOver, base, atsBefore, applyFix, patchBullets, profiles, profile, setProfile, saveProfile, deleteProfile,
-    addKeywordToSkills, addBullet, updateResume, startFromJob, unsaved, autoAdd, setAutoAdd,
+    deleteEntry, markFollowedUp, startOver, base, atsBefore, applyFix, patchBullets, profiles, profile, setProfile, saveProfile, deleteProfile,
+    addKeywordToSkills, addBullet, sortSkills, toggleSection, moveSection, setDensity, updateResume, startFromJob, unsaved, autoAdd, setAutoAdd,
   };
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

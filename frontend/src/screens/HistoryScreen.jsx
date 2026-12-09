@@ -6,6 +6,8 @@ import { STATUSES } from '../lib/history';
 import { slug } from '../lib/resume';
 import SummaryStrip from '../components/SummaryStrip';
 import HistoryTable from '../components/HistoryTable';
+import Insights from '../components/Insights';
+import ScoreTrend from '../components/ScoreTrend';
 
 export default function HistoryScreen() {
   const { history, setStatus, deleteEntry, startOver, toast } = useApp();
@@ -51,6 +53,8 @@ export default function HistoryScreen() {
         <button onClick={startOver} className="btn-primary"><FilePlus2 size={16} /> New application</button>
       </div>
       <SummaryStrip rows={history} />
+      <ScoreTrend rows={history} />
+      <Insights rows={history} onMarkStale={() => { history.filter((r) => r.status === 'Applied' && Date.now() - new Date(r.date).getTime() > 14 * 86400000).forEach((r) => setStatus(r.id, 'No reply')); toast('Marked as no reply', 'success'); }} />
 
       <div className="flex flex-wrap items-center gap-3">
         <div className="relative min-w-[220px] flex-1">

@@ -5,11 +5,27 @@ import { analyze, fetchJd, parseJd, parseResume } from '../api';
 import UploadZone from '../components/UploadZone';
 import LoadingOverlay from '../components/LoadingOverlay';
 import ActionBar from '../components/ActionBar';
+import { keywordState, liveScore } from '../lib/resume';
+import { fitLevel } from '../components/FitVerdict';
+import Tip from '../components/Tip';
+import { AlertTriangle } from 'lucide-react';
 
 const MIN_JD = 40;
 
 export default function UploadScreen() {
-  const { file, setFile, jd, setJd, company, setCompany, role, setRole, begin, toast, profiles, profile, setProfile, deleteProfile, autoAdd, setAutoAdd } = useApp();
+  const { file, setFile, jd, setJd, company, setCompany, role, setRole, begin, toast, profiles, profile, setProfile, deleteProfile, autoAdd, setAutoAdd, history } = useApp();
+  const norm = (s) => (s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  // Suggests the saved profile whose skills and titles overlap the job description the most.
+  const bestProfile = (() => {
+    if (profile || file || profiles.length < 1 || jd.trim().length < MIN_JD) return null;
+    const jdl = ` ${jd.toLowerCase()} `;
+    const scored = profiles.map((p) => {
+      const terms = new Set([p.resume.title, ...(p.resume.skills || []).flatMap((g) => g.items || []), ...(p.resume.experience || []).map((e) => e.role)].filter(Boolean).map((t) => t.toLowerCase()));
+      return { p, n: [...terms].filter((t) => t.length > 1 && jdl.includes(t)).length };
+    }).sort((a, b) => b.n - a.n);
+    return scored[0].n >= 2 && (scored.length === 1 || scored[0].n > scored[1].n) ? scored[0] : null;
+  })();
+  const dupe = company.trim() && history.find((h) => norm(h.company) === norm(company) && (!role.trim() || norm(h.role) === norm(role) || Date.now() - new Date(h.date).getTime() < 30 * 86400000));
   const [phase, setPhase] = useState(-1);
   const [link, setLink] = useState('');
   const [fetching, setFetching] = useState(false);
@@ -68,6 +84,10 @@ export default function UploadScreen() {
       setPhase(1);
       const analysis = await analyze(resume, jd.trim());
       const added = begin(resume, analysis, { quick });
+      if (quick) {
+        const fit = fitLevel(liveScore(analysis, resume), keywordState(analysis, resume).filter((k) => k.tier === 'must' && !k.matched).length);
+        if (fit.key === 'weak') toast('Weak fit for this job. Consider skipping it.', 'info');
+      }
       if (added) toast(`${added} safe change${added === 1 ? '' : 's'} added for you. Review the rest.`, 'success');
       if (analysis.jd_truncated) toast('Job description is very long. Only the first 8,000 characters were analyzed.', 'info');
     } catch (e) {
@@ -84,6 +104,7 @@ export default function UploadScreen() {
         <p className="mt-2 text-ink/60">Upload your resume and paste the job description. You decide which changes go in.</p>
       </div>
 
+      <Tip id="upload">Paste a job link and it fills the description. Quick tailor adds the safe changes and jumps straight to the PDF.</Tip>
       <div className="grid gap-6 lg:grid-cols-2">
         <section className="card p-4 sm:p-5">
           <h2 className="mb-3 font-semibold">Your resume</h2>
@@ -95,6 +116,12 @@ export default function UploadScreen() {
             </div>
           ) : (
             <UploadZone file={file} onFile={(f) => { setFile(f); if (f) setProfile(null); }} />
+          )}
+          {bestProfile && (
+            <button onClick={() => { setProfile(bestProfile.p); setFile(null); }} className="animate-pop mt-3 flex w-full items-center gap-2 rounded-xl border border-primary/30 bg-primary/10 p-3 text-left text-sm">
+              <Sparkles size={16} className="shrink-0 text-accent" />
+              <span>Best saved profile for this job: <b>{bestProfile.p.name}</b> ({bestProfile.n} matching skills). Tap to use it.</span>
+            </button>
           )}
           {profiles.length > 0 && !profile && (
             <div className="mt-4 border-t border-ink/10 pt-4">
@@ -131,6 +158,12 @@ export default function UploadScreen() {
             <input className="input" value={company} onChange={(e) => setCompany(e.target.value)} placeholder="Company (optional)" aria-label="Company" />
             <input className="input" value={role} onChange={(e) => setRole(e.target.value)} placeholder="Role (optional)" aria-label="Role" />
           </div>
+          {dupe && (
+            <p className="animate-fade-up mt-3 flex items-start gap-2 rounded-xl bg-warn/10 p-3 text-sm text-warn">
+              <AlertTriangle size={16} className="mt-0.5 shrink-0" />
+              <span>You already applied to {dupe.company} ({dupe.role}) on {new Date(dupe.date).toLocaleDateString()}. Two near-identical applications can look careless.</span>
+            </p>
+          )}
           <label className="mt-4 flex cursor-pointer items-center gap-2 text-sm text-ink/70">
             <input type="checkbox" checked={autoAdd} onChange={(e) => setAutoAdd(e.target.checked)} className="size-4 accent-blue-700" />
             Auto-add safe changes (checked against your resume, no missing numbers)

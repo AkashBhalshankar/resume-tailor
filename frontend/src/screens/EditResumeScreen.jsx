@@ -1,6 +1,13 @@
 import { ArrowLeft, ArrowRight, Plus, Trash2 } from 'lucide-react';
 import { useApp } from '../store';
 import ActionBar from '../components/ActionBar';
+import PageFit from '../components/PageFit';
+import Tip from '../components/Tip';
+import { useState } from 'react';
+import { ArrowDown, ArrowUp, Copy, Eye, EyeOff, Loader2, Wand2 } from 'lucide-react';
+import { tailorSummary } from '../api';
+import { copyText } from '../lib/links';
+import { SECTIONS, isHidden, sectionOrder } from '../lib/sections';
 
 function Field({ label, value, onChange, multiline = false, placeholder = '' }) {
   const classes = 'input w-full !py-2 text-sm';
@@ -57,7 +64,17 @@ function EditableList({ title, items, onChange, placeholder, addLabel }) {
 }
 
 export default function EditResumeScreen() {
-  const { resume, updateResume, setScreen } = useApp();
+  const { resume, updateResume, setScreen, jd, role, toggleSection, moveSection, setDensity, toast } = useApp();
+  const [busy, setBusy] = useState(false);
+  // Job title with seniority and filler words removed, e.g. "Senior AI Engineer (Remote)" becomes "AI Engineer".
+  const titleIdea = (role || '').replace(/\(.*?\)|\bjr\.?|\bjunior|\bsr\.?|\bsenior|\bassociate|\bintern(ship)?\b|[-–|,].*$/gi, ' ').replace(/\s+/g, ' ').trim();
+  const resumeText = JSON.stringify(resume).toLowerCase();
+  const titleFits = titleIdea.toLowerCase().split(' ').filter((w) => w.length > 3).some((w) => resumeText.split(w).length > 3);
+  const tailorIt = async () => {
+    setBusy(true);
+    try { const { summary } = await tailorSummary(resume, jd, role); updateResume((c) => { c.summary = summary; c.profileSummary = summary; }); toast('Summary rewritten for this job. Edit it if needed.', 'success'); }
+    catch (e) { toast(e.message, 'error'); } finally { setBusy(false); }
+  };
   const set = (path, value) => updateResume((copy) => {
     let target = copy;
     for (const key of path.slice(0, -1)) target = target[key];
@@ -75,17 +92,56 @@ export default function EditResumeScreen() {
   return (
     <>
       <div className="mb-6">
-        <h1 className="text-2xl font-bold tracking-tight">Edit your resume</h1>
+        <div className="flex flex-wrap items-center gap-3"><h1 className="text-2xl font-bold tracking-tight">Edit your resume</h1><PageFit resume={resume} /></div>
         <p className="mt-1 text-ink/60">Edit every section, remove anything you don’t want, and add your own details. Changes are reflected in the resume you download.</p>
       </div>
 
+      <Tip id="edit">Use Layout to hide a section or move projects above experience. Hidden sections stay saved but are left out of the PDF.</Tip>
       <div className="mx-auto max-w-4xl space-y-4">
+        <Section title="Layout">
+          <ul className="divide-y divide-line rounded-xl border border-line">
+            {sectionOrder(resume).map((key, i, all) => {
+              const label = SECTIONS.find(([k]) => k === key)[1];
+              const hid = isHidden(resume, key);
+              return (
+                <li key={key} className={`flex items-center gap-2 px-3 py-2 text-sm ${hid ? 'text-ink/40' : ''}`}>
+                  <span className={`flex-1 ${hid ? 'line-through' : 'font-medium'}`}>{label}</span>
+                  <button onClick={() => moveSection(key, -1)} disabled={i === 0} aria-label={`Move ${label} up`} className="grid size-8 place-items-center rounded-lg hover:bg-ink/5 disabled:opacity-25"><ArrowUp size={15} /></button>
+                  <button onClick={() => moveSection(key, 1)} disabled={i === all.length - 1} aria-label={`Move ${label} down`} className="grid size-8 place-items-center rounded-lg hover:bg-ink/5 disabled:opacity-25"><ArrowDown size={15} /></button>
+                  <button onClick={() => toggleSection(key)} aria-label={`${hid ? 'Show' : 'Hide'} ${label}`} className="grid size-8 place-items-center rounded-lg hover:bg-ink/5">{hid ? <EyeOff size={15} /> : <Eye size={15} />}</button>
+                </li>
+              );
+            })}
+          </ul>
+          <div className="mt-4">
+            <p className="mb-1.5 text-xs font-medium text-ink/60">Text size</p>
+            <div className="inline-flex rounded-xl border border-line bg-surface p-0.5" role="group" aria-label="Text size">
+              {[['auto', 'Largest that fits'], ['small', 'Smaller'], ['tiny', 'Smallest']].map(([k, label]) => (
+                <button key={k} onClick={() => setDensity(k)} aria-pressed={(resume.density || 'auto') === k}
+                  className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${(resume.density || 'auto') === k ? 'bg-primary text-ptext' : 'text-ink/60'}`}>{label}</button>
+              ))}
+            </div>
+          </div>
+        </Section>
+
         <Section title="Profile">
           <div className="grid gap-4 sm:grid-cols-2">
             <Field label="Full name" value={resume.name} onChange={(v) => set(['name'], v)} />
-            <Field label="Professional title" value={resume.title} onChange={(v) => set(['title'], v)} placeholder="e.g. AI Engineer" />
+            <div>
+              <Field label="Professional title" value={resume.title} onChange={(v) => set(['title'], v)} placeholder="e.g. AI Engineer" />
+              {titleIdea && titleIdea.toLowerCase() !== (resume.title || '').toLowerCase() && (
+                <button onClick={() => set(['title'], titleIdea)} className="mt-1.5 text-xs font-semibold text-accent hover:underline">Use "{titleIdea}" to match the job</button>
+              )}
+              {titleIdea && !titleFits && <p className="mt-1 text-xs text-warn">Your resume does not mention this field much. Only use it if it is honest.</p>}
+            </div>
           </div>
-          <div className="mt-4"><Field label="Profile summary" value={resume.summary || resume.profileSummary} multiline onChange={(v) => updateResume((copy) => { copy.summary = v; copy.profileSummary = v; })} /></div>
+          <div className="mt-4"><Field label="Profile summary" value={resume.summary || resume.profileSummary} multiline onChange={(v) => updateResume((copy) => { copy.summary = v; copy.profileSummary = v; })} />
+            <div className="mt-2 flex flex-wrap gap-2">
+              <button onClick={tailorIt} disabled={busy || jd.trim().length < 40} className="btn-outline !min-h-0 !px-3 !py-1.5 !text-xs" title={jd.trim().length < 40 ? 'Needs a job description' : undefined}>
+                {busy ? <Loader2 size={14} className="animate-spin" /> : <Wand2 size={14} />} Tailor to this job
+              </button>
+              <button onClick={async () => toast((await copyText(resume.summary || resume.profileSummary || '')) ? 'Summary copied' : 'Copy failed', 'success')} className="btn-ghost !min-h-0 !px-3 !py-1.5 !text-xs"><Copy size={14} /> Copy</button>
+            </div></div>
         </Section>
 
         <Section title="Contact details" onAdd={() => add(['contact', 'links'], { label: '', url: '' })} addLabel="Add link">

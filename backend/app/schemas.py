@@ -54,6 +54,10 @@ class Resume(BaseModel):
     skills: list[SkillGroup] = []
     certifications: list[str] = []
     leadership: list[str] = []
+    # Layout choices made on the edit screen. Section keys: summary, skills, experience, projects, education, certifications, additional.
+    hidden: list[str] = []
+    order: list[str] = []
+    density: Literal["auto", "small", "tiny"] = "auto"
 
     @model_validator(mode="before")
     @classmethod
@@ -114,6 +118,17 @@ class CoverIn(BaseModel):
     tone: Literal["formal", "friendly"] = "formal"
     highlights: list[str] = []
     format_type: Literal["Cover Letter", "Outreach Summary", "LinkedIn Note"] = "Cover Letter"
+
+
+class EligibilityIn(BaseModel):
+    resume: Resume
+    jd: str = Field(min_length=40)
+
+
+class SummaryIn(BaseModel):
+    resume: Resume
+    jd: str = Field(min_length=40)
+    role: str = ""
 
 
 class ShortenIn(BaseModel):

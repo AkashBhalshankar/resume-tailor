@@ -147,3 +147,22 @@ class PdfTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DocxAndLayoutTests(unittest.TestCase):
+    R = {"name": "A B", "summary": "hello", "skills": [{"category": "L", "items": ["py"]}],
+         "experience": [{"company": "X", "role": "Dev", "dates": "2020", "bullets": ["did a thing"]}],
+         "education": [{"school": "U", "degree": "BS", "dates": "2019"}], "hidden": ["education"], "order": ["experience"]}
+
+    def test_docx_respects_hidden_and_order(self):
+        import io
+        import docx
+        from app.services.docx_builder import build_docx
+        texts = [p.text for p in docx.Document(io.BytesIO(build_docx(self.R))).paragraphs]
+        self.assertNotIn("EDUCATION", texts)
+        self.assertLess(texts.index("EXPERIENCE"), texts.index("SUMMARY"))
+
+    def test_pdf_respects_density_cap(self):
+        from app.services import pdf_builder
+        _, _, size = pdf_builder.build_pdf({**self.R, "density": "tiny"})
+        self.assertLessEqual(size, 9.0)

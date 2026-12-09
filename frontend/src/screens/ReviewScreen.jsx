@@ -1,5 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, BookmarkPlus, CheckCheck, PartyPopper } from 'lucide-react';
+import { ArrowLeft, ArrowUpDown, BookmarkPlus, CheckCheck, PartyPopper } from 'lucide-react';
+import Tip from '../components/Tip';
+import Eligibility from '../components/Eligibility';
+import KeywordHealth from '../components/KeywordHealth';
 import { useApp } from '../store';
 import { hasPlaceholder, keywordState, liveScore } from '../lib/resume';
 import ScoreRing from '../components/ScoreRing';
@@ -12,10 +15,12 @@ import AtsPanel from '../components/AtsPanel';
 import Checklist from '../components/Checklist';
 import { ScoreRingMini } from '../components/ScoreMini';
 import JdView from '../components/JdView';
+import PageFit from '../components/PageFit';
+import FitVerdict from '../components/FitVerdict';
 import { countPlaceholders } from '../lib/resume';
 
 export default function ReviewScreen() {
-  const { resume, base, jd, analysis, applied, discarded, accept, acceptAll, undo, discard, setScreen, saveProfile, toast } = useApp();
+  const { resume, base, jd, analysis, applied, discarded, accept, acceptAll, undo, discard, setScreen, saveProfile, toast, sortSkills } = useApp();
   const [view, setView] = useState('tailored');
   const scoreCard = useRef(null);
   const [pill, setPill] = useState(false);
@@ -56,10 +61,11 @@ export default function ReviewScreen() {
   return (
     <>
       {pill && <div className="animate-slide-in fixed right-3 top-[7.4rem] z-30 md:top-[4.6rem]"><ScoreRingMini value={score} /></div>}
+      <Tip id="review">Dots under each bullet show its strength: green has a number, amber could use one, red is vague. Fix the red ones first.</Tip>
       <div className="grid gap-6 lg:grid-cols-2">
         <section id="resume-preview" className="card order-2 p-4 sm:p-6 lg:order-1 lg:sticky lg:top-24 lg:max-h-[calc(100vh-11rem)] lg:self-start lg:overflow-y-auto">
           <div className="mb-3 flex items-start justify-between gap-3">
-            <p className="text-xs text-ink/50">Click any line to edit it. Highlighted lines came from your accepted suggestions.</p>
+            <div className="space-y-2"><p className="text-xs text-ink/50">Click any line to edit it. Highlighted lines came from your accepted suggestions.</p><PageFit resume={resume} /></div>
             {naming ? (
               <form className="animate-fade flex shrink-0 gap-1.5" onSubmit={(e) => { e.preventDefault(); saveProfile(profileName); setNaming(false); setProfileName(''); }}>
                 <input autoFocus className="input !w-36 !py-1.5" value={profileName} onChange={(e) => setProfileName(e.target.value)} placeholder="e.g. AI Engineer" aria-label="Profile name" />
@@ -76,11 +82,13 @@ export default function ReviewScreen() {
             ))}
           </div>
           <div key={view} className="animate-fade">
-            <ResumePreview resume={view === 'original' && base ? base : resume} hotTexts={view === 'original' ? new Set() : hotTexts} />
+            <ResumePreview resume={view === 'original' && base ? base : resume} hotTexts={view === 'original' ? new Set() : hotTexts} tags={view === 'tailored'} />
           </div>
         </section>
 
         <div className="order-1 min-w-0 space-y-4 sm:space-y-5 lg:order-2">
+          <FitVerdict score={score} missingMust={missing} />
+
           <section ref={scoreCard} className="card flex items-center gap-5 p-5">
             <ScoreRing value={score} />
             <div className="min-w-0">
@@ -88,6 +96,8 @@ export default function ReviewScreen() {
               <p className="mt-1 text-sm leading-relaxed text-ink/60">{analysis.summary}</p>
             </div>
           </section>
+
+          {jd.trim().length >= 40 && <Eligibility resume={base || resume} jd={jd} />}
 
           <Checklist items={checklist} score={score} onDone={() => setScreen('edit')} />
 
@@ -98,6 +108,8 @@ export default function ReviewScreen() {
           <section className="card p-5">
             <h2 className="mb-3 font-bold">Keywords from the job</h2>
             <KeywordChips keywords={keywords} />
+            <KeywordHealth resume={resume} keywords={keywords} />
+            <button onClick={sortSkills} className="btn-outline mt-3 !py-1.5 !text-xs"><ArrowUpDown size={14} /> Put matching skills first</button>
           </section>
 
           <section>

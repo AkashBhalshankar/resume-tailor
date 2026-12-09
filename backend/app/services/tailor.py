@@ -247,6 +247,47 @@ async def cover_note(resume: Resume, jd: str, company: str, role: str, tone: str
     return await llm.ask_text(prompt, user)
 
 
+ELIGIBILITY_SYSTEM = """You screen a resume against the HARD requirements of a job, the ones that cause automatic rejection.
+Reply with ONLY a JSON object:
+{"requirements": [{"kind": "experience"|"education"|"location"|"notice"|"work_auth"|"certification"|"other",
+  "text": "the requirement, quoted or closely paraphrased from the job description, max 15 words",
+  "status": "met"|"unmet"|"unknown", "detail": "one short sentence of evidence from the resume, or why it is unknown"}]}
+Rules:
+- Include only requirements the job states as required, minimum, must or mandatory. Maximum 6. Skip soft skills and nice-to-haves.
+- met only when the resume clearly shows it. unmet only when the resume clearly contradicts it. Otherwise unknown.
+- For years of experience, add up the dates shown in the resume. Internships count as experience but say so in detail.
+- Never invent facts about the candidate. If the job states no hard requirements, return an empty list."""
+
+
+async def eligibility(resume: Resume, jd: str) -> list[dict]:
+    def check(d):
+        if not isinstance(d.get("requirements"), list):
+            raise ValueError("requirements must be a list")
+
+    user = f"RESUME:\n{_indexed_view(resume)}\n\nJOB DESCRIPTION:\n{jd[:JD_LIMIT]}"
+    data = await llm.ask_json(ELIGIBILITY_SYSTEM, user, max_tokens=1200, check=check)
+    out = []
+    for r in data["requirements"][:6]:
+        if not isinstance(r, dict) or not str(r.get("text", "")).strip():
+            continue
+        status = r.get("status") if r.get("status") in ("met", "unmet", "unknown") else "unknown"
+        out.append({"kind": str(r.get("kind", "other")), "text": str(r["text"]).strip(), "status": status, "detail": str(r.get("detail", "")).strip()})
+    return out
+
+
+SUMMARY_SYSTEM = """You write the 2 to 3 line summary at the top of a resume, tailored to one job.
+Rules:
+- 45 words max, plain text, no first person ("I"), no clichés, no placeholders.
+- Open with the role or field the candidate fits, then their strongest matching skills and one concrete proof from the resume.
+- Use ONLY facts, skills, tools and numbers present in the resume. Never claim a job-description skill the resume lacks.
+- Mirror the job's own wording where the resume honestly supports it."""
+
+
+async def tailor_summary(resume: Resume, jd: str, role: str) -> str:
+    user = f"Target role: {role or 'unknown'}\n\nRESUME:\n{_indexed_view(resume)}\n\nJOB DESCRIPTION:\n{jd[:6000]}"
+    return (await llm.ask_text(SUMMARY_SYSTEM, user, max_tokens=300)).strip().strip('"')
+
+
 async def shorten_bullets(bullets: list[str]) -> list[str]:
     def check(d):
         if not isinstance(d.get("bullets"), list) or len(d["bullets"]) != len(bullets):

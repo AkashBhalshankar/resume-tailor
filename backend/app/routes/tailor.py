@@ -1,8 +1,8 @@
 from fastapi import APIRouter, File, HTTPException, Response, UploadFile
 
 from app import config, llm
-from app.schemas import AnalyzeIn, AtsScanIn, CoverIn, FetchJdIn, ParseJdIn, RenderIn, ShortenIn, RefineIn, RenderTextIn
-from app.services import ats_scan, jd_fetch, pdf_builder, pdf_reader, tailor
+from app.schemas import AnalyzeIn, AtsScanIn, CoverIn, EligibilityIn, FetchJdIn, SummaryIn, ParseJdIn, RenderIn, ShortenIn, RefineIn, RenderTextIn
+from app.services import ats_scan, docx_builder, jd_fetch, pdf_builder, pdf_reader, tailor
 
 router = APIRouter(prefix="/api")
 
@@ -50,6 +50,22 @@ def render(body: RenderIn):
 async def cover_letter(body: CoverIn):
     note = await tailor.cover_note(body.resume, body.jd, body.company, body.role, body.tone, body.highlights, body.format_type)
     return {"note": note}
+
+
+@router.post("/eligibility")
+async def eligibility(body: EligibilityIn):
+    return {"requirements": await tailor.eligibility(body.resume, body.jd)}
+
+
+@router.post("/render-docx")
+def render_docx(body: RenderIn):
+    data = docx_builder.build_docx(body.resume.model_dump())
+    return Response(data, media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+
+
+@router.post("/tailor-summary")
+async def tailor_summary(body: SummaryIn):
+    return {"summary": await tailor.tailor_summary(body.resume, body.jd, body.role)}
 
 
 @router.post("/shorten")

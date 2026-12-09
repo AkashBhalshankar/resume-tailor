@@ -6,6 +6,7 @@ import OutreachForm from '../components/OutreachForm';
 import NoteEditor from '../components/NoteEditor';
 import ActionBar from '../components/ActionBar';
 import QuickLinks from '../components/QuickLinks';
+import OutreachPack from '../components/OutreachPack';
 
 export default function OutreachScreen() {
   const { resume, jd, setJd, applied, company, setCompany, role, setRole, note, setNote, setScreen, toast } = useApp();
@@ -42,19 +43,7 @@ export default function OutreachScreen() {
     setBusy(true);
     try {
       const highlights = Object.values(applied).filter((a) => a.suggestion.kind !== 'skill').map((a) => a.text);
-      const template = `Dear Hiring Team,
-
-I am applying for the ${role} role at ${company}. With 2 years of experience in AI engineering—including my time as a Trainee AI Engineer at UBS and QA Intern at MassMutual—I have developed a strong foundation in building enterprise-grade AI applications.
-
-During my tenure at UBS, I architected multiple AI applications using LangGraph and LangChain, integrated Microsoft Teams bots for human-in-the-loop approvals, and implemented secure authentication with Microsoft Entra ID. My work at MassMutual focused on test automation and ETL validation, which honed my commitment to data reliability. I am proficient in Python, SQL, LangGraph, RAG, and Azure OpenAI Service, and I am eager to apply this technical toolkit to support the goals of ${company}.
-
-I would welcome the chance to discuss how my background in building and scaling AI-driven products can contribute to your team. Thank you for your time and consideration.
-
-Sincerely,
-Akash Bhalshankar
-+91 9014160774 | akashbhalshankar07@gmail.com`;
-
-      const res = await coverLetter({ resume, jd, company, role, tone: 'formal', highlights, format_type: 'Cover Letter', template });
+      const res = await coverLetter({ resume, jd, company, role, tone: 'formal', highlights, format_type: 'Cover Letter' });
       setNote(res.note);
     } catch (e) {
       toast(e.message, 'error');
@@ -99,6 +88,7 @@ Akash Bhalshankar
       <div className="grid gap-4 sm:gap-6 lg:grid-cols-[400px_1fr]">
         <div className="min-w-0 space-y-4 sm:space-y-6">
           <QuickLinks toast={toast} />
+          <OutreachPack resume={resume} jd={jd} company={company} role={role} toast={toast} highlights={Object.values(applied).filter((a) => a.suggestion.kind !== 'skill').map((a) => a.text)} />
           <OutreachForm onGenerate={generate} busy={busy} disabled={!resume || !jd} />
         </div>
 

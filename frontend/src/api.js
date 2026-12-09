@@ -84,3 +84,15 @@ export async function refineNote(payload) {
 export async function renderTextToPdf(text) {
   return await request('/render-note', json({ text }));
 }
+
+export async function tailorSummary(resume, jd, role) {
+  return (await request('/tailor-summary', json({ resume, jd, role }))).json();
+}
+
+export async function eligibility(resume, jd) {
+  return (await request('/eligibility', json({ resume, jd }))).json();
+}
+
+export async function renderDocx(resume) {
+  return (await request('/render-docx', json({ resume }))).blob();
+}

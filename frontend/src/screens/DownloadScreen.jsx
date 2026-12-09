@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
-import { AlertTriangle, ArrowLeft, Check, Download, Mail, Share2 } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, Check, ClipboardCopy, Download, FileType2, Loader2, Mail, ScrollText, Share2 } from 'lucide-react';
 import { useApp } from '../store';
-import { renderPdf } from '../api';
+import { coverLetter, renderDocx, renderPdf, renderTextToPdf } from '../api';
+import { resumeToText } from '../lib/resumeText';
+import { copyText } from '../lib/links';
 import { countPlaceholders, liveScore, slug } from '../lib/resume';
 import ScoreRing from '../components/ScoreRing';
 import Skeleton from '../components/Skeleton';
@@ -20,7 +22,8 @@ function Stat({ ok, children }) {
 }
 
 export default function DownloadScreen() {
-  const { resume, analysis, applied, company, setScreen, recordHistory, toast } = useApp();
+  const { resume, analysis, applied, company, role, jd, note, setNote, setScreen, recordHistory, toast } = useApp();
+  const [letterBusy, setLetterBusy] = useState(false);
   const [pdf, setPdf] = useState(null);
   const [error, setError] = useState(null);
   const [saved, setSaved] = useState(false);
@@ -54,6 +57,35 @@ export default function DownloadScreen() {
     confetti();
     toast('Shared and saved to your history', 'success');
   };
+
+  const downloadDocx = async () => {
+    try {
+      const blob = await renderDocx(resume);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = fileName.replace(/\.pdf$/, '.docx'); a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      await recordHistory(score); setSaved(true);
+    } catch (e) { toast(e.message, 'error'); }
+  };
+  // Uses the note from the Outreach screen if there is one, otherwise writes it now. Saved next to the resume with a matching name.
+  const downloadLetter = async () => {
+    setLetterBusy(true);
+    try {
+      let text = note;
+      if (!text.trim()) {
+        const highlights = Object.values(applied).filter((a) => a.suggestion.kind !== 'skill').map((a) => a.text);
+        text = (await coverLetter({ resume, jd, company, role, tone: 'formal', highlights, format_type: 'Cover Letter' })).note;
+        setNote(text);
+      }
+      const blob = await (await renderTextToPdf(text)).blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = fileName.replace('_Resume', '_Cover_Letter'); a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (e) { toast(e.message, 'error'); } finally { setLetterBusy(false); }
+  };
+  const copyPlain = async () => toast((await copyText(resumeToText(resume))) ? 'Plain text copied. Paste it into the portal.' : 'Copy failed', 'success');
 
   const download = async () => {
     const a = document.createElement('a');
@@ -98,6 +130,14 @@ export default function DownloadScreen() {
             </Stat>
             <Stat ok>Plain text layout that applicant systems can read</Stat>
           </ul>
+          <div className="card flex flex-wrap gap-2 p-4">
+            <p className="w-full text-sm font-semibold">Other formats</p>
+            <button onClick={downloadDocx} disabled={left > 0} className="btn-outline !py-1.5 !text-xs"><FileType2 size={14} /> Word (.docx)</button>
+            <button onClick={downloadLetter} disabled={letterBusy || jd.trim().length < 40} className="btn-outline !py-1.5 !text-xs" title={jd.trim().length < 40 ? 'Needs a job description' : undefined}>
+              {letterBusy ? <Loader2 size={14} className="animate-spin" /> : <ScrollText size={14} />} Cover letter PDF
+            </button>
+            <button onClick={copyPlain} className="btn-outline !py-1.5 !text-xs"><ClipboardCopy size={14} /> Copy as plain text</button>
+          </div>
           <PdfScan />
           <AtsPanel pages={pdf ? pdf.pages : null} />
         </aside>

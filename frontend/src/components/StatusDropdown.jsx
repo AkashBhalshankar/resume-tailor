@@ -5,6 +5,7 @@ const TONE = {
   Interview: 'bg-warn/10 text-warn',
   Offer: 'bg-ok/10 text-ok',
   Rejected: 'bg-ink/10 text-ink/60',
+  'No reply': 'bg-ink/5 text-ink/45',
 };
 
 export default function StatusDropdown({ value, onChange }) {

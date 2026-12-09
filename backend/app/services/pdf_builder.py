@@ -170,8 +170,12 @@ def _build(r: dict, size: float, k: float = 1.0) -> tuple[bytes, int]:
 
     builders = {"summary": summary, "education": education, "experience": experience, "projects": projects,
                 "skills": skills, "certifications": certifications, "additional": additional}
-    for key in SECTION_ORDER:
-        story += builders[key]()
+    hidden = set(r.get("hidden") or [])
+    order = [k for k in (r.get("order") or []) if k in builders]
+    order += [k for k in SECTION_ORDER if k not in order]
+    for key in order:
+        if key not in hidden:
+            story += builders[key]()
 
     skill_words = [_clean(i) for g in (r.get("skills") or []) for i in (g.get("items") or [])][:20]
     buf = BytesIO()
@@ -188,7 +192,9 @@ def _build(r: dict, size: float, k: float = 1.0) -> tuple[bytes, int]:
 def build_pdf(resume: dict) -> tuple[bytes, int, float]:
     """Shrinks the font, then the spacing, until everything fits on one page."""
     print(f"DEBUG: Building PDF for {resume.get('name')}")
-    for size, k in FIT_LEVELS:
+    cap = {"small": 10.0, "tiny": 9.0}.get(resume.get("density"), 99)
+    levels = [lv for lv in FIT_LEVELS if lv[0] <= cap] or [FIT_LEVELS[-1]]
+    for size, k in levels:
         data, pages = _build(resume, size, k)
         print(f"DEBUG: Try size={size}, k={k}, pages={pages}")
         if pages == 1:

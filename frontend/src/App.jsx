@@ -5,6 +5,7 @@ import { AppProvider, useApp } from './store';
 import { addEntry } from './lib/history';
 import Header from './components/Header';
 import Toasts from './components/Toasts';
+import OfflineBanner from './components/OfflineBanner';
 import UploadScreen from './screens/UploadScreen';
 import ReviewScreen from './screens/ReviewScreen';
 import EditResumeScreen from './screens/EditResumeScreen';
@@ -50,6 +51,7 @@ function TailorApp({ pendingJob, clearPending }) {
         <Screen />
       </main>
       <Toasts />
+      <OfflineBanner />
     </div>
   );
 }

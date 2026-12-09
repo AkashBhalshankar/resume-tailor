@@ -1,5 +1,5 @@
 const KEY = 'resume_tailor_history_v1';
-export const STATUSES = ['Applied', 'Interview', 'Offer', 'Rejected'];
+export const STATUSES = ['Applied', 'Interview', 'Offer', 'Rejected', 'No reply'];
 
 export function loadHistory() {
   try { return JSON.parse(localStorage.getItem(KEY)) || []; } catch { return []; }
