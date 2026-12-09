@@ -80,7 +80,7 @@ export default function UploadScreen() {
   return (
     <>
       <div className="mb-5 max-w-2xl pr-12 sm:mb-8 sm:pr-0">
-        <h1 className="text-2xl font-bold tracking-tight sm:text-4xl">Match your resume to the job</h1>
+        <h1 className="text-3xl font-extrabold leading-[1.05] sm:text-5xl">Match your <span className="marker">resume</span> to the job</h1>
         <p className="mt-2 text-ink/60">Upload your resume and paste the job description. You decide which changes go in.</p>
       </div>
 

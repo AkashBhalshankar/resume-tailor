@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
 import { Check, Pencil, ShieldAlert, ShieldCheck, Undo2, X } from 'lucide-react';
+import { flyTo, tap } from '../lib/fx';
 import Placeholder from './Placeholder';
 import { hasPlaceholder } from '../lib/resume';
 
@@ -7,7 +8,14 @@ const KIND = { add: 'New bullet', swap: 'Rewrite', skill: 'Add skills' };
 
 export default function SuggestionCard({ s, applied, index, onAccept, onTweak, onDiscard, onUndo }) {
   const [leaving, setLeaving] = useState(false);
-  const leave = (fn) => { setLeaving(true); setTimeout(fn, 280); };
+  const [added, setAdded] = useState(false);
+  const card = useRef(null);
+  const leave = (fn, fly = false) => {
+    tap();
+    if (fly) { setAdded(true); flyTo(card.current, document.getElementById('resume-preview'), '+1 bullet'); }
+    setLeaving(true);
+    setTimeout(fn, fly ? 420 : 280);
+  };
   const needsInput = s.needs_metric && hasPlaceholder(s.text);
 
   // Touch swipe: right adds (or opens the number form), left dismisses. Vertical scrolling is left alone.
@@ -31,7 +39,7 @@ export default function SuggestionCard({ s, applied, index, onAccept, onTweak, o
     const moved = dxRef.current;
     touch.current = null;
     move(0);
-    if (moved > SWIPE) (needsInput ? onTweak() : leave(onAccept));
+    if (moved > SWIPE) (needsInput ? onTweak() : leave(onAccept, true));
     else if (moved < -SWIPE) leave(onDiscard);
   };
   const swipeProps = applied ? {} : { onTouchStart, onTouchMove, onTouchEnd, onTouchCancel: () => { touch.current = null; move(0); } };
@@ -39,7 +47,7 @@ export default function SuggestionCard({ s, applied, index, onAccept, onTweak, o
   return (
     <div className={`grid transition-[grid-template-rows,opacity] duration-300 ease-out ${leaving ? 'grid-rows-[0fr] opacity-0' : 'grid-rows-[1fr] opacity-100'}`}>
       <div className="overflow-hidden">
-        <article {...swipeProps} className={`card animate-fade-up mb-3 p-4 ${dx ? '' : 'transition-[colors,transform]'} ${applied ? 'border-ok/30 bg-ok/[.03]' : dx > 20 ? 'border-ok/50 bg-ok/10' : dx < -20 ? 'border-bad/50 bg-bad/10' : 'hover:border-accent/30'}`}
+        <article ref={card} {...swipeProps} className={`card animate-fade-up mb-3 p-4 ${dx ? '' : 'transition-[colors,transform]'} ${applied ? 'border-ok/30 bg-ok/[.03]' : dx > 20 ? 'border-ok/50 bg-ok/10' : dx < -20 ? 'border-bad/50 bg-bad/10' : 'hover:border-accent/30'}`}
           style={{ animationDelay: `${Math.min(index, 6) * 50}ms`, transform: dx ? `translateX(${dx}px)` : undefined, touchAction: 'pan-y' }}>
           <div className="mb-2.5 flex flex-wrap items-center gap-2 text-xs">
             <span className="rounded-md bg-accent/10 px-2 py-1 font-semibold text-accent">{KIND[s.kind]}</span>
@@ -67,8 +75,8 @@ export default function SuggestionCard({ s, applied, index, onAccept, onTweak, o
               </>
             ) : (
               <>
-                <button onClick={() => (needsInput ? onTweak() : leave(onAccept))} className="btn-primary !px-3.5 !py-2">
-                  {needsInput ? 'Fill in numbers' : 'Add'}
+                <button onClick={() => (needsInput ? onTweak() : leave(onAccept, true))} className="btn-primary !px-3.5 !py-2">
+                  {added ? <><Check size={16} strokeWidth={3} className="animate-pop" /> Added</> : needsInput ? 'Fill in numbers' : 'Add'}
                 </button>
                 {!needsInput && <button onClick={onTweak} className="btn-outline !px-3 !py-2"><Pencil size={14} /> Edit</button>}
                 <button onClick={() => leave(onDiscard)} className="btn-ghost ml-auto !px-2.5 !py-2" aria-label="Dismiss suggestion"><X size={16} /> Dismiss</button>

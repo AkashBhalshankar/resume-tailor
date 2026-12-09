@@ -8,6 +8,7 @@ import Skeleton from '../components/Skeleton';
 import AtsPanel from '../components/AtsPanel';
 import PdfScan from '../components/PdfScan';
 import ActionBar from '../components/ActionBar';
+import { confetti, tap } from '../lib/fx';
 
 function Stat({ ok, children }) {
   return (
@@ -50,6 +51,7 @@ export default function DownloadScreen() {
     }
     await recordHistory(score);
     setSaved(true);
+    confetti();
     toast('Shared and saved to your history', 'success');
   };
 
@@ -60,6 +62,8 @@ export default function DownloadScreen() {
     a.click();
     await recordHistory(score);
     setSaved(true);
+    confetti();
+    tap(25);
     toast('Downloaded and saved to your history', 'success');
   };
 
@@ -75,7 +79,7 @@ export default function DownloadScreen() {
               <button onClick={() => setAttempt((n) => n + 1)} className="btn-outline mx-auto">Try again</button>
             </div>
           ) : (
-            <div className="space-y-3 p-8"><Skeleton className="mx-auto h-7 w-1/2" /><Skeleton className="mx-auto h-3 w-2/3" />
+            <div className="space-y-3 p-8"><p className="text-center font-display text-lg font-extrabold">Building your PDF<span className="dots" /></p><Skeleton className="mx-auto h-7 w-1/2" /><Skeleton className="mx-auto h-3 w-2/3" />
               {Array.from({ length: 12 }).map((_, i) => <Skeleton key={i} className="h-3" />)}</div>
           )}
         </section>

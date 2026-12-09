@@ -4,6 +4,7 @@ import { applySuggestion, hasPlaceholder, revertSuggestion } from './lib/resume'
 import { FIXES, runAts } from './lib/ats';
 import * as H from './lib/history';
 import * as P from './lib/profiles';
+import { tap } from './lib/fx';
 
 const SESSION_KEY = 'resume_tailor_session_v1';
 const LAST_PROFILE_KEY = 'resume_tailor_last_profile_v1';
@@ -50,11 +51,13 @@ export function AppProvider({ children }) {
     setProfileState(p);
     try { p ? localStorage.setItem(LAST_PROFILE_KEY, p.id) : localStorage.removeItem(LAST_PROFILE_KEY); } catch { /* storage blocked */ }
   };
-  const toast = useCallback((msg, type = 'info') => {
+  const toast = useCallback((msg, type = 'info', action = null) => {
     const id = crypto.randomUUID();
-    setToasts((t) => [...t, { id, msg, type }]);
-    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 3800);
+    setToasts((t) => [...t, { id, msg, type, action }]);
+    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), action ? 6000 : 3800);
+    return id;
   }, []);
+  const closeToast = useCallback((id) => setToasts((t) => t.filter((x) => x.id !== id)), []);
 
   useEffect(() => {
     if (restored) toast('Restored your last session.', 'success');
@@ -102,14 +105,19 @@ export function AppProvider({ children }) {
     if (!res) return toast("Couldn't apply that suggestion", 'error');
     setResume(res.resume);
     setApplied((a) => ({ ...a, [s.id]: { text, prev: res.prev, suggestion: s } }));
+    tap();
   };
   const undo = (s) => {
     const rec = applied[s.id];
     if (!rec) return;
     setResume((r) => revertSuggestion(r, s, rec));
     setApplied(({ [s.id]: _gone, ...rest }) => rest);
+    tap();
   };
-  const discard = (s) => setDiscarded((d) => [...d, s.id]);
+  const discard = (s) => {
+    setDiscarded((d) => [...d, s.id]);
+    const id = toast('Dismissed', 'info', { label: 'Undo', fn: () => { setDiscarded((d) => d.filter((x) => x !== s.id)); closeToast(id); } });
+  };
   // Applies every suggestion that needs no extra input. Returns { added, skipped }.
   const acceptAll = (list) => {
     let cur = resume;
@@ -215,7 +223,7 @@ export function AppProvider({ children }) {
 
   const value = {
     screen, setScreen, file, setFile, jd, setJd, company, setCompany, role, setRole, resume, analysis, applied, discarded,
-    note, setNote, history, toasts, toast, begin, accept, acceptAll, undo, discard, editBullet, removeBullet, recordHistory, setStatus,
+    note, setNote, history, toasts, toast, closeToast, begin, accept, acceptAll, undo, discard, editBullet, removeBullet, recordHistory, setStatus,
     deleteEntry, startOver, base, atsBefore, applyFix, patchBullets, profiles, profile, setProfile, saveProfile, deleteProfile,
     addKeywordToSkills, addBullet, updateResume, startFromJob, unsaved, autoAdd, setAutoAdd,
   };

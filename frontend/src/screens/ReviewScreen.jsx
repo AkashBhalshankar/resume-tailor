@@ -1,7 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, BookmarkPlus, CheckCheck, PartyPopper } from 'lucide-react';
 import { useApp } from '../store';
-import { keywordState, liveScore } from '../lib/resume';
+import { hasPlaceholder, keywordState, liveScore } from '../lib/resume';
 import ScoreRing from '../components/ScoreRing';
 import KeywordChips from '../components/KeywordChips';
 import SuggestionCard from '../components/SuggestionCard';
@@ -9,9 +9,24 @@ import TweakModal from '../components/TweakModal';
 import ResumePreview from '../components/ResumePreview';
 import ActionBar from '../components/ActionBar';
 import AtsPanel from '../components/AtsPanel';
+import Checklist from '../components/Checklist';
+import { ScoreRingMini } from '../components/ScoreMini';
+import JdView from '../components/JdView';
+import { countPlaceholders } from '../lib/resume';
 
 export default function ReviewScreen() {
-  const { resume, analysis, applied, discarded, accept, acceptAll, undo, discard, setScreen, saveProfile, toast } = useApp();
+  const { resume, base, jd, analysis, applied, discarded, accept, acceptAll, undo, discard, setScreen, saveProfile, toast } = useApp();
+  const [view, setView] = useState('tailored');
+  const scoreCard = useRef(null);
+  const [pill, setPill] = useState(false);
+  // The score slides into view under the header once the big score card has scrolled away.
+  useEffect(() => {
+    const el = scoreCard.current;
+    if (!el || typeof IntersectionObserver === 'undefined') return undefined;
+    const io = new IntersectionObserver(([e]) => setPill(!e.isIntersecting && e.boundingClientRect.top < 0), { rootMargin: '-110px 0px 0px 0px' });
+    io.observe(el);
+    return () => io.disconnect();
+  }, []);
   const [naming, setNaming] = useState(false);
   const [profileName, setProfileName] = useState('');
   const [tab, setTab] = useState('todo');
@@ -23,6 +38,13 @@ export default function ReviewScreen() {
   const done = analysis.suggestions.filter((s) => applied[s.id]);
   const list = tab === 'todo' ? todo : done;
   const hotTexts = new Set(Object.values(applied).map((a) => a.text));
+  const needNumbers = todo.filter((s) => s.needs_metric && hasPlaceholder(s.text)).length;
+  const missing = keywords.filter((k) => k.tier === 'must' && !k.matched).length;
+  const checklist = [
+    { label: todo.length ? `${todo.length} suggestion${todo.length === 1 ? '' : 's'} to review` : 'All suggestions reviewed', ok: todo.length === 0 },
+    { label: needNumbers ? `${needNumbers} need your numbers` : 'No numbers missing', ok: needNumbers === 0 && countPlaceholders(resume) === 0 },
+    { label: missing ? `${missing} must-have keyword${missing === 1 ? '' : 's'} missing` : 'All must-have keywords in', ok: missing === 0 },
+  ];
 
   const addAll = () => {
     const { added, skipped } = acceptAll(todo);
@@ -33,8 +55,9 @@ export default function ReviewScreen() {
 
   return (
     <>
+      {pill && <div className="animate-slide-in fixed right-3 top-[7.4rem] z-30 md:top-[4.6rem]"><ScoreRingMini value={score} /></div>}
       <div className="grid gap-6 lg:grid-cols-2">
-        <section className="card order-2 p-4 sm:p-6 lg:order-1 lg:sticky lg:top-24 lg:max-h-[calc(100vh-11rem)] lg:self-start lg:overflow-y-auto">
+        <section id="resume-preview" className="card order-2 p-4 sm:p-6 lg:order-1 lg:sticky lg:top-24 lg:max-h-[calc(100vh-11rem)] lg:self-start lg:overflow-y-auto">
           <div className="mb-3 flex items-start justify-between gap-3">
             <p className="text-xs text-ink/50">Click any line to edit it. Highlighted lines came from your accepted suggestions.</p>
             {naming ? (
@@ -46,17 +69,29 @@ export default function ReviewScreen() {
               <button onClick={() => setNaming(true)} className="btn-ghost shrink-0 !px-2.5 !py-1.5 !text-xs"><BookmarkPlus size={14} /> Save as profile</button>
             )}
           </div>
-          <ResumePreview resume={resume} hotTexts={hotTexts} />
+          <div className="mb-3 inline-flex rounded-xl border-2 border-line bg-surface p-0.5" role="tablist" aria-label="Resume version">
+            {[['original', 'Original'], ['tailored', 'Tailored']].map(([k, label]) => (
+              <button key={k} role="tab" aria-selected={view === k} onClick={() => setView(k)}
+                className={`rounded-lg px-3 py-1 text-xs font-bold transition-all duration-200 [transition-timing-function:cubic-bezier(.34,1.56,.64,1)] ${view === k ? 'bg-primary text-ptext' : 'text-ink/60'}`}>{label}</button>
+            ))}
+          </div>
+          <div key={view} className="animate-fade">
+            <ResumePreview resume={view === 'original' && base ? base : resume} hotTexts={view === 'original' ? new Set() : hotTexts} />
+          </div>
         </section>
 
         <div className="order-1 min-w-0 space-y-4 sm:space-y-5 lg:order-2">
-          <section className="card flex items-center gap-5 p-5">
+          <section ref={scoreCard} className="card flex items-center gap-5 p-5">
             <ScoreRing value={score} />
             <div className="min-w-0">
               <h2 className="font-bold">Job match</h2>
               <p className="mt-1 text-sm leading-relaxed text-ink/60">{analysis.summary}</p>
             </div>
           </section>
+
+          <Checklist items={checklist} score={score} onDone={() => setScreen('edit')} />
+
+          <JdView jd={jd} keywords={keywords} />
 
           <AtsPanel />
 
@@ -95,7 +130,7 @@ export default function ReviewScreen() {
       {editing && <TweakModal suggestion={editing} onClose={() => setEditing(null)} onConfirm={(t) => { accept(editing, t); setEditing(null); }} />}
       <ActionBar
         left={<button onClick={() => setScreen('upload')} className="btn-ghost"><ArrowLeft size={16} /> Back</button>}
-        hint={`${done.length} change${done.length === 1 ? '' : 's'} added`}
+        hint={`${done.length} change${done.length === 1 ? '' : 's'} added · draft saved on this device`}
         right={<button onClick={() => setScreen('edit')} className="btn-primary">Edit resume</button>} />
     </>
   );

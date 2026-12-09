@@ -4,8 +4,8 @@
   "description": "Tailor your resume to a job and find verified AI roles.",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#FAFAF7",
-  "theme_color": "#1d4ed8",
+  "background_color": "#F6F3FF",
+  "theme_color": "#7C5CFF",
   "icons": [
     {
       "src": "/icon-192.png",

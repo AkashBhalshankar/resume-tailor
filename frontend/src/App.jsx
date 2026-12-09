@@ -37,12 +37,16 @@ function TailorApp({ pendingJob, clearPending }) {
     }
   }, [pendingJob]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const ORDER = ['upload', 'review', 'edit', 'download', 'outreach', 'history'];
+  const prev = React.useRef(screen);
+  const dir = ORDER.indexOf(screen) >= ORDER.indexOf(prev.current) ? 'animate-slide-fwd' : 'animate-slide-back';
+  useEffect(() => { prev.current = screen; }, [screen]);
   const needsResume = ['review', 'edit', 'download'].includes(screen);
   const Screen = SCREENS[!resume && needsResume ? 'upload' : screen];
   return (
-    <div className="flex min-h-screen flex-col">
+    <div className="flex min-h-screen flex-col overflow-x-clip">
       <Header />
-      <main key={screen} className="animate-fade-up mx-auto w-full max-w-[1200px] flex-1 px-4 pb-28 pt-8 sm:px-6">
+      <main key={screen} className={`${dir} mx-auto w-full max-w-[1200px] flex-1 px-4 pb-28 pt-8 sm:px-6`}>
         <Screen />
       </main>
       <Toasts />

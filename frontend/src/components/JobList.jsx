@@ -16,6 +16,12 @@ export default function JobList({ jobs, onRefresh, onRemove, onApplied, onTailor
   const [isSearching, setIsSearching] = useState(false);
   const [searchMessage, setSearchMessage] = useState('');
   const [copiedId, setCopiedId] = useState(null);
+  const [leaving, setLeaving] = useState(() => new Set());
+  // Collapse the card first, then tell the parent, so removed or applied jobs glide out instead of vanishing.
+  const exit = (id, fn) => {
+    setLeaving((s) => new Set(s).add(id));
+    setTimeout(() => { fn(); setLeaving((s) => { const n = new Set(s); n.delete(id); return n; }); }, 300);
+  };
 
   const handleTriggerScout = async () => {
     setIsSearching(true);
@@ -76,6 +82,11 @@ export default function JobList({ jobs, onRefresh, onRemove, onApplied, onTailor
         </div>
       </div>
 
+      {isSearching && (
+        <div className="animate-fade -mt-3 mb-4 h-1 overflow-hidden rounded-full bg-blue-100" role="progressbar" aria-label="Scout running">
+          <div className="sweep-bar h-full rounded-full bg-blue-600" />
+        </div>
+      )}
       {/* Job Cards */}
       <div className="space-y-4">
         {jobs.length === 0 ? (
@@ -83,11 +94,13 @@ export default function JobList({ jobs, onRefresh, onRemove, onApplied, onTailor
             {searchMessage || <>No live jobs scraped yet. Click <strong>"Run Deep Scout Now"</strong> above to harvest active postings!</>}
           </div>
         ) : (
-          jobs.map((job) => {
+          jobs.map((job, idx) => {
             return (
+              <div key={job.id} className={`grid transition-[grid-template-rows,opacity,margin] duration-300 ease-out ${leaving.has(job.id) ? 'grid-rows-[0fr] opacity-0 !mt-0' : 'grid-rows-[1fr] opacity-100'}`}>
+              <div className="overflow-hidden p-0.5">
               <div
-                key={job.id}
-                className="p-4 sm:p-5 rounded-xl bg-white border border-[#E2E8F0] flex flex-col md:flex-row md:items-center justify-between gap-4 transition"
+                className="animate-fade-up lift p-4 sm:p-5 rounded-xl bg-white border border-[#E2E8F0] flex flex-col md:flex-row md:items-center justify-between gap-4"
+                style={{ animationDelay: `${Math.min(idx, 8) * 45}ms` }}
               >
                 <div className="space-y-1.5">
                   <div className="flex items-center gap-2 flex-wrap">
@@ -172,7 +185,7 @@ export default function JobList({ jobs, onRefresh, onRemove, onApplied, onTailor
                   </button>
                   {onApplied && (
                     <button
-                      onClick={() => onApplied(job)}
+                      onClick={() => exit(job.id, () => onApplied(job))}
                       title="Mark as applied and log to history"
                       className="px-3 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-semibold flex items-center gap-1 transition cursor-pointer"
                     >
@@ -181,7 +194,7 @@ export default function JobList({ jobs, onRefresh, onRemove, onApplied, onTailor
                   )}
                   {onRemove && (
                     <button
-                      onClick={() => onRemove(job.id)}
+                      onClick={() => exit(job.id, () => onRemove(job.id))}
                       title="Remove from list"
                       className="px-3 py-2.5 bg-white hover:bg-red-50 text-slate-500 hover:text-red-600 rounded-lg border border-[#E2E8F0] text-xs font-semibold flex items-center gap-1 transition cursor-pointer"
                     >
@@ -189,6 +202,8 @@ export default function JobList({ jobs, onRefresh, onRemove, onApplied, onTailor
                     </button>
                   )}
                 </div>
+              </div>
+              </div>
               </div>
             );
           })

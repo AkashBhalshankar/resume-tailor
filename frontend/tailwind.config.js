@@ -1,18 +1,24 @@
 /** @type {import('tailwindcss').Config} */
 export default {
+  darkMode: 'class',
   content: ['./index.html', './src/**/*.{js,jsx}'],
   theme: {
     extend: {
       colors: {
-        paper: '#FAFAF7',
-        ink: '#1F2937',
-        accent: { DEFAULT: '#4F46E5', dark: '#4338CA' },
-        ok: '#16A34A',
-        bad: '#DC2626',
-        warn: '#D97706',
+        paper: 'rgb(var(--paper) / <alpha-value>)',
+        surface: 'rgb(var(--surface) / <alpha-value>)',
+        ink: 'rgb(var(--ink) / <alpha-value>)',
+        line: 'rgb(var(--line) / <alpha-value>)',
+        primary: 'rgb(var(--primary) / <alpha-value>)',
+        ptext: 'rgb(var(--ptext) / <alpha-value>)',
+        hl: 'rgb(var(--hl) / <alpha-value>)',
+        accent: { DEFAULT: 'rgb(var(--accent) / <alpha-value>)', dark: 'rgb(var(--accent) / <alpha-value>)' },
+        ok: 'rgb(var(--ok) / <alpha-value>)',
+        bad: 'rgb(var(--bad) / <alpha-value>)',
+        warn: 'rgb(var(--warn) / <alpha-value>)',
       },
-      fontFamily: { sans: ['Inter', 'system-ui', 'sans-serif'] },
-      boxShadow: { soft: '0 1px 2px rgba(31,41,55,.04), 0 8px 24px -10px rgba(31,41,55,.10)' },
+      fontFamily: { sans: ['Inter', 'system-ui', 'sans-serif'], display: ['"Bricolage Grotesque"', 'Inter', 'system-ui', 'sans-serif'] },
+      boxShadow: { soft: '0 1px 2px rgba(31,41,55,.04), 0 8px 24px -10px rgba(31,41,55,.10)', sticker: '4px 4px 0 0 rgb(var(--line))', 'sticker-sm': '2px 2px 0 0 rgb(var(--line))' },
       keyframes: {
         fadeUp: { from: { opacity: 0, transform: 'translateY(10px)' }, to: { opacity: 1, transform: 'none' } },
         pop: { '0%': { transform: 'scale(.85)' }, '60%': { transform: 'scale(1.08)' }, '100%': { transform: 'scale(1)' } },

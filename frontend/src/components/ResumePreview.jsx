@@ -17,7 +17,7 @@ function Bullet({ text, hot, onSave, onRemove, showControls }) {
     if (t !== text) onSave(t);
   };
   return (
-    <li className={`group relative rounded-md py-0.5 pl-1.5 pr-6 transition-colors duration-500 ${hot ? 'bg-accent/10 ring-1 ring-accent/20' : 'hover:bg-ink/5'}`}>
+    <li className={`group relative rounded-md py-0.5 pl-1.5 pr-6 transition-colors duration-500 ${hot ? 'animate-flash bg-accent/10 ring-1 ring-accent/20' : 'hover:bg-ink/5'}`}>
       {edit ? (
         <textarea ref={ref} value={v} rows={1} onChange={(e) => { setV(e.target.value); fit(e.target); }} onBlur={commit}
           onKeyDown={(e) => { if (e.key === 'Escape') { setV(text); setEdit(false); } if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); commit(); } }}
